@@ -193,5 +193,18 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+
+        <!-- The bookmarks as roots of the system's file pickers, while that is on (only the system's picker may
+             call it). -->
+        <provider
+            android:name=".bookmarks.BookmarksDocumentsProvider"
+            android:authorities="org.lineageos.pcfiles.bookmarks"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
     </application>
 </manifest>

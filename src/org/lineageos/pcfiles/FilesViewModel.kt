@@ -921,6 +921,8 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setSearchSubfolders(isOn: Boolean) = services.settings.updateView { it.copy(searchSubfolders = isOn) }
 
+    fun setBookmarksInPickers(isOn: Boolean) = services.settings.setBookmarksInPickers(isOn)
+
     fun openMenu(target: MenuTarget, position: IntOffset) {
         menu = ContextMenuRequest(target, position)
     }

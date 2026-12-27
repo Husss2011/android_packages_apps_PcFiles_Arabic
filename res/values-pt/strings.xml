@@ -49,6 +49,7 @@
     <string name="action_view_options">Opções de visualização</string>
     <string name="action_more">Menu principal</string>
     <string name="action_sidebar">Barra lateral</string>
+    <string name="action_bookmarks_in_pickers">Favoritos nas janelas de arquivos</string>
     <string name="action_close_search">Fechar pesquisa</string>
     <string name="action_new_tab">Nova aba</string>
     <string name="action_close_tab">Fechar aba</string>

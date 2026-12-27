@@ -1,10 +1,12 @@
 package org.lineageos.pcfiles
 
 import android.content.Context
+import android.provider.DocumentsContract
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import org.lineageos.pcfiles.bookmarks.BookmarksDocumentsProvider
 import org.lineageos.pcfiles.core.Bookmarks
 import org.lineageos.pcfiles.core.RecentUses
 import org.lineageos.pcfiles.core.SortOrder
@@ -42,12 +44,17 @@ data class ViewSettings(
 /** Settings, bookmarks, files opened from the app and the last window's tabs, in shared preferences. */
 class FilesSettings(context: Context) {
     private val prefs = context.getSharedPreferences("files", Context.MODE_PRIVATE)
+    private val resolver = context.contentResolver
 
     private val _view = MutableStateFlow(readView())
     val view: StateFlow<ViewSettings> = _view.asStateFlow()
 
     private val _bookmarks = MutableStateFlow(Bookmarks.parse(prefs.getString(KEY_BOOKMARKS, "").orEmpty()))
     val bookmarks: StateFlow<Bookmarks> = _bookmarks.asStateFlow()
+
+    /** Whether the system's file pickers list the bookmarks (BookmarksDocumentsProvider); off until turned on. */
+    private val _bookmarksInPickers = MutableStateFlow(prefs.getBoolean(KEY_BOOKMARKS_IN_PICKERS, false))
+    val bookmarksInPickers: StateFlow<Boolean> = _bookmarksInPickers.asStateFlow()
 
     private val _uses = MutableStateFlow(RecentUses.parse(prefs.getString(KEY_USES, "").orEmpty()))
     val uses: StateFlow<RecentUses> = _uses.asStateFlow()
@@ -60,7 +67,18 @@ class FilesSettings(context: Context) {
     fun updateBookmarks(transform: (Bookmarks) -> Bookmarks) {
         _bookmarks.update(transform)
         prefs.edit().putString(KEY_BOOKMARKS, _bookmarks.value.encode()).apply()
+        notifyPickerRoots()
     }
+
+    fun setBookmarksInPickers(isOn: Boolean) {
+        _bookmarksInPickers.value = isOn
+        prefs.edit().putBoolean(KEY_BOOKMARKS_IN_PICKERS, isOn).apply()
+        notifyPickerRoots()
+    }
+
+    /** The file pickers list the bookmarks: tell them the roots changed. */
+    private fun notifyPickerRoots() =
+        resolver.notifyChange(DocumentsContract.buildRootsUri(BookmarksDocumentsProvider.AUTHORITY), null)
 
     fun recordUse(path: String) {
         _uses.update { it.add(path, System.currentTimeMillis()) }
@@ -105,6 +123,7 @@ class FilesSettings(context: Context) {
         const val KEY_SIDEBAR_WIDTH = "sidebar_width"
         const val KEY_SUBFOLDERS = "search_subfolders"
         const val KEY_BOOKMARKS = "bookmarks"
+        const val KEY_BOOKMARKS_IN_PICKERS = "bookmarks_in_pickers"
         const val KEY_USES = "recent_uses"
         const val KEY_SESSION = "session"
     }

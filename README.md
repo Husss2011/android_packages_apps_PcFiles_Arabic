@@ -49,6 +49,11 @@ Tabs: Ctrl+T opens one, the plus button too.
   removable ones, and the phones and cameras plugged in over USB (MTP and PTP), each with its name, which open in
   DocumentsUI; then the user's bookmarks (Ctrl+D or the menus; rename, remove). Right click opens, opens in a
   new tab or window, shows properties, empties the trash. The sidebar is resizable (drag its edge) and F9 hides it.
+- **Bookmarks in file dialogs** (main menu, off by default): the bookmarks also show as places in the system's
+  file picker, so another app's Open or Save dialog reaches them (#486). `BookmarksDocumentsProvider`
+  (`org.lineageos.pcfiles.bookmarks`, readable only by the system's picker) extends the platform's
+  `FileSystemProvider`: one root per bookmarked folder that exists, the absolute path as the document id, and only
+  paths inside a listed bookmark are served. Changing the bookmarks or the switch tells the pickers the roots changed.
 - **Path bar**: one button per folder from Home or the volume (or "Device" for paths outside storage). After going
   up, the deeper folders stay on the bar, dimmed, so you can go back down. Click the empty part or press Ctrl+L to
   type a location (`~`, `~/Music`, absolute, relative, `file://`); a file's path opens its folder with it selected.

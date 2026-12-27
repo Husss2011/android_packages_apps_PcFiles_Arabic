@@ -390,6 +390,9 @@ fun mainMenuEntries(vm: FilesViewModel): List<MenuEntry?> {
         MenuEntry(context.getString(R.string.action_sidebar), shortcut = "F9", checked = vm.services.settings.view.value.sidebarVisible) {
             vm.run(FilesCommand.TOGGLE_SIDEBAR)
         },
+        MenuEntry(context.getString(R.string.action_bookmarks_in_pickers), checked = vm.services.settings.bookmarksInPickers.value) {
+            vm.setBookmarksInPickers(!vm.services.settings.bookmarksInPickers.value)
+        },
         null,
         MenuEntry(context.getString(R.string.action_shortcuts), Icons.Filled.Keyboard) {
             vm.dialog = FilesDialog.Shortcuts
