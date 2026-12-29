@@ -116,6 +116,13 @@ Tabs: Ctrl+T opens one, the plus button too.
   where the image is set on the home screen, the lock screen or both; without that preview, the apps that take
   `ACTION_ATTACH_DATA`. APKs go to the
   package installer. Files the app opens are listed in Recent with the files that changed lately (media store).
+- **Context menus**: built as groups, in the order GNOME Files uses as a reference (its layout only, not its look):
+  open (Open, Open with other app, new tab, new window), clipboard (Cut, Copy, Paste into folder), edit (Rename,
+  Compress, Extract here), share and organize (Share, Set as wallpaper, Copy as path, bookmark, keep offline), delete (Move to trash, Delete permanently), Properties. An item that does not apply is left out, and one
+  divider separates two groups that still have items (`core/MenuLayout`), so hiding items never leaves dividers next
+  to each other or at the edges. Rows are desktop sized (36 dp), every row has its icon in one column (an item
+  without one, or an unchecked option, keeps the space empty so labels line up), shortcuts are on the right. The
+  header's view and main menus use the same rows.
 - **Hidden files**: Ctrl+H (shared by every window). Back / forward / up: Alt+Left / Alt+Right / Alt+Up,
   Backspace goes back, Alt+Home goes Home. F5, Ctrl+R or the header's Reload button (next to Up) reloads (folders
   also reload by themselves through inotify). The main menu lists the keyboard shortcuts.
@@ -291,6 +298,7 @@ dragged, only under the user's volumes, through URI grants.
   deleter, stats, search, recent), `ZipArchives`, `Undo`.
 - `core/` network shares: `Shares` (connections, protocols, rules, the pc-sharesd line protocol), `FuseServer`
   and `ShareStore` (the FUSE protocol over a remote file system), `ShareDiscovery` (NetBIOS names, NFS exports).
+- `core/MenuLayout`: menu groups to rows with dividers.
 - `src/shares/`: `ShareManager`, `ShareRepository`, `ShareVault`, `DaemonLink`, the stores, `HttpLink`,
   `ServerFinder`, `ShareService`, `ShareBootReceiver`. `daemon/`: `pc-sharesd` (C), its `.rc` and SELinux files.
 - `src/`: `FilesApplication` and `FilesServices` (what every window shares), `FilesViewModel` (one window: tabs,
