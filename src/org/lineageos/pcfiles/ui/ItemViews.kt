@@ -84,6 +84,8 @@ import org.lineageos.pcfiles.core.FileEntry
 import org.lineageos.pcfiles.core.SortField
 import org.lineageos.pcfiles.core.SortOrder
 import org.lineageos.pcfiles.core.StorageRoot
+import org.lineageos.pcui.scroll.rememberScrollbarAdapter
+import org.lineageos.pcui.scroll.scrollbar
 
 private const val CUT_ALPHA = 0.5f
 private val ROW_SHAPE = RoundedCornerShape(12.dp)
@@ -207,13 +209,13 @@ fun FileListView(vm: FilesViewModel, pane: PaneState, look: ItemLook, handlers: 
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(top = 4.dp, bottom = 56.dp),
-                modifier = Modifier.fillMaxSize().onGloballyPositioned { origin.value = it.positionInRoot() }.itemGestures(layout, handlers),
+                modifier = Modifier.fillMaxSize().onGloballyPositioned { origin.value = it.positionInRoot() }
+                    .scrollbar(rememberScrollbarAdapter(listState)).itemGestures(layout, handlers),
             ) {
                 items(pane.entries, key = { it.path }) { entry ->
                     ListRow(entry, columns, vm, look, pane.selection.focus == entry.path, roots)
                 }
             }
-            VerticalScrollbar(remember(listState) { listState.asScrollable() }, Modifier.align(Alignment.CenterEnd))
         }
     }
 }
@@ -363,7 +365,6 @@ fun FileGridView(vm: FilesViewModel, pane: PaneState, look: ItemLook, handlers: 
     val cellWidth = (look.iconSize + GRID_CELL_EXTRA).coerceAtLeast(GRID_CELL_MIN)
     Box(Modifier.fillMaxSize()) {
         ItemGrid(gridState, cellWidth, origin, layout, handlers, pane, look)
-        VerticalScrollbar(remember(gridState) { gridState.asScrollable() }, Modifier.align(Alignment.CenterEnd))
     }
 }
 
@@ -383,7 +384,8 @@ private fun ItemGrid(
         contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 56.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.fillMaxSize().onGloballyPositioned { origin.value = it.positionInRoot() }.itemGestures(layout, handlers),
+        modifier = Modifier.fillMaxSize().onGloballyPositioned { origin.value = it.positionInRoot() }
+            .scrollbar(rememberScrollbarAdapter(gridState)).itemGestures(layout, handlers),
     ) {
         items(pane.entries, key = { it.path }) { entry -> GridCell(entry, look, pane.selection.focus == entry.path) }
     }

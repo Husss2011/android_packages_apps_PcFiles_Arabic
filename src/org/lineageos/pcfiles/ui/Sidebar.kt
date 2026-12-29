@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Eject
@@ -70,6 +69,7 @@ import org.lineageos.pcfiles.core.PlaceKind
 import org.lineageos.pcfiles.core.Places
 import org.lineageos.pcfiles.core.ShareConnection
 import org.lineageos.pcfiles.core.folderPath
+import org.lineageos.pcui.scroll.desktopVerticalScroll
 
 private val PLACE_SHAPE = RoundedCornerShape(22.dp)
 
@@ -124,7 +124,7 @@ fun Sidebar(vm: FilesViewModel, width: Int) {
     val current = vm.currentTab?.location
     Column(
         Modifier.width(width.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainer)
-            .verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 12.dp),
+            .desktopVerticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 12.dp),
     ) {
         Row(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconTile(Icons.Filled.Folder, Accent.PRIMARY, size = 36.dp)
