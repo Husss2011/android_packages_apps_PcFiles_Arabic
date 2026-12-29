@@ -116,6 +116,14 @@ Tabs: Ctrl+T opens one, the plus button too.
   where the image is set on the home screen, the lock screen or both; without that preview, the apps that take
   `ACTION_ATTACH_DATA`. APKs go to the
   package installer. Files the app opens are listed in Recent with the files that changed lately (media store).
+- **Context menus**: built as groups, in the order GNOME Files uses as a reference (its layout only, not its look):
+  open (Open, Open with other app, new tab, new window), clipboard (Cut, Copy, Paste into folder), edit (Rename,
+  Compress, Extract here), share and organize (Share, Set as wallpaper, Copy as path, bookmark, keep offline, lock
+  vault), delete (Move to trash, Delete permanently), Properties. An item that does not apply is left out, and one
+  divider separates two groups that still have items (`core/MenuLayout`), so hiding items never leaves dividers next
+  to each other or at the edges. Rows are desktop sized (36 dp), every row has its icon in one column (an item
+  without one, or an unchecked option, keeps the space empty so labels line up), shortcuts are on the right. The
+  header's view and main menus use the same rows.
 - **Hidden files**: Ctrl+H (shared by every window). Back / forward / up: Alt+Left / Alt+Right / Alt+Up,
   Backspace goes back, Alt+Home goes Home. F5, Ctrl+R or the header's Reload button (next to Up) reloads (folders
   also reload by themselves through inotify). The main menu lists the keyboard shortcuts.
@@ -124,6 +132,44 @@ Tabs: Ctrl+T opens one, the plus button too.
   Unselect (#583). Clicks are handled once for the whole list, so these actions are set on each item by
   `itemSemantics` in `ItemViews.kt`.
 - Texts in English (`res/values`) and Brazilian Portuguese (`res/values-pt`).
+
+## Vaults
+
+A vault is a folder whose files are encrypted and open only with its password. Nothing changes until the person
+makes one: right click in a folder, "New vault", a name and a password (at least 8 characters, typed twice).
+Opening the vault folder asks for the password; the files then show, decrypted, in the folder `~/mnt/<vault name>`
+(the vault opens there, in this window or in a new tab), where every app sees and edits them as normal files. On
+disk the vault folder only holds encrypted files with encrypted names, a `.pcvault` header and a `.nomedia` file;
+it can be copied or backed up as it is.
+
+It locks (the `~/mnt` folder goes away) when the person chooses "Lock vault" (in the menu of the vault folder, of
+its open folder's background, or of its bookmark), when the screen turns off, after 10 minutes without any app
+touching it, and when this app's process ends. "Lock vault" waits for apps to close the vault's files; the screen
+off and the idle timer do not wait, and a file still open then gives an error. The password cannot be recovered: a
+vault whose password is lost stays locked.
+
+How (`core/Vault.kt`, `src/vault/VaultManager.kt`):
+
+- Keys: a random 256 bit master key, stored in `.pcvault` encrypted (AES-256-GCM) with a key derived from the password
+  by scrypt (N=2^16, r=8, p=1, 64 MiB; Conscrypt's `SecretKeyFactory` "SCRYPT") or, on a system without it,
+  PBKDF2-HMAC-SHA256 with 600000 iterations; the header names the one used. A wrong password fails the GCM tag. Three
+  keys come from the master key by HMAC-SHA256: content, names, name nonces.
+- Names: AES-256-GCM with a synthetic nonce (HMAC of the name), base64url. The same name gives the same stored name,
+  so a file is found without listing its folder, and renaming a folder is one rename; the price is that two files of
+  the same name in different folders have the same stored name. Names are limited to 160 bytes.
+- Contents: 64 KiB chunks, each AES-256-GCM with its own random nonce and authenticated with the file's random id,
+  the chunk's number and whether it is the last one, so chunks cannot be swapped, moved to another file or cut off.
+  Reading at any offset decrypts only the chunks it needs; sizes come from the file length.
+- Serving: an open vault is a `ShareStore` (`VaultStore`) served by the same `FuseServer` as SFTP shares: pc-sharesd
+  mounts a FUSE folder at `~/mnt/<name>` (`MOUNT proto=fuse`, no daemon change) and hands over its descriptor. The
+  decrypted content is never written to the vault; a file being written lives in this app's private `no_backup`
+  folder until it is closed, then it is encrypted next to the old one and replaces it. Leftovers there are deleted
+  when the app starts. `ShareManager` keeps the vault mounts (`otherServed`) and its foreground service keeps the
+  process, and so the mount, alive while a vault is open.
+- Why not fscrypt: the user's storage already has the user's fscrypt policy, and fscrypt does not allow a different
+  policy on a folder inside an encrypted one; the app also reaches that storage through MediaProvider's FUSE, where
+  the fscrypt ioctls do not pass. App level encryption also makes the vault a plain folder that can be copied to a
+  USB drive or a share and opened on another PC.
 
 ## Network shares
 
@@ -291,6 +337,8 @@ dragged, only under the user's volumes, through URI grants.
   deleter, stats, search, recent), `ZipArchives`, `Undo`.
 - `core/` network shares: `Shares` (connections, protocols, rules, the pc-sharesd line protocol), `FuseServer`
   and `ShareStore` (the FUSE protocol over a remote file system), `ShareDiscovery` (NetBIOS names, NFS exports).
+- `core/` vaults: `Vault` (header, key derivations, names, chunked contents, `VaultStore`, `VaultRules`);
+  `MenuLayout` (menu groups to rows with dividers). `src/vault/`: `VaultManager`; `ui/VaultDialogs.kt`.
 - `src/shares/`: `ShareManager`, `ShareRepository`, `ShareVault`, `DaemonLink`, the stores, `HttpLink`,
   `ServerFinder`, `ShareService`, `ShareBootReceiver`. `daemon/`: `pc-sharesd` (C), its `.rc` and SELinux files.
 - `src/`: `FilesApplication` and `FilesServices` (what every window shares), `FilesViewModel` (one window: tabs,
@@ -337,6 +385,9 @@ jars of a previous build in `out/soong/.intermediates`; it builds no APK. In Soo
   drag select does.
 - Ctrl and Shift do not change what a drop does (the system drag carries no keys): within a volume items move,
   across volumes they are copied. Use the clipboard for the other one.
+- Vaults: not run on a device yet, and no host test covers them (the owner asked for no tests in this project); the
+  idle time (10 minutes) is fixed; names over 160 bytes cannot be stored; there is no "change password" yet (the
+  header format allows it: only the master key's wrapping changes).
 - Recent is files changed lately (media store) plus files opened from this app, not every app's recent files.
 - SELinux: the device is permissive; the app runs as `platform_app` and its access under enforcing is not checked.
 

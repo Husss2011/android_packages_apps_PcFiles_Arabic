@@ -327,8 +327,8 @@
     <string name="message_share_local_network">Files is not allowed to reach “%1$s” on the local network. Turn on Nearby devices for Files in Settings, then try again.</string>
     <string name="notification_channel_shares">Network shares</string>
     <plurals name="shares_connected">
-        <item quantity="one">%1$d share connected</item>
-        <item quantity="other">%1$d shares connected</item>
+        <item quantity="one">%1$d network or vault folder open</item>
+        <item quantity="other">%1$d network or vault folders open</item>
     </plurals>
     <string name="share_protocol_nextcloud">Nextcloud or ownCloud</string>
     <string name="share_protocol_nextclouds">Nextcloud or ownCloud (secure)</string>
@@ -400,4 +400,22 @@
     <string name="action_howto_ids">How to get these</string>
     <string name="share_account_none">No account signed in.</string>
     <string name="share_account">Account: %1$s</string>
+    <!-- Vaults -->
+    <string name="action_new_vault">New vault…</string>
+    <string name="action_lock_vault">Lock vault</string>
+    <string name="action_unlock">Unlock</string>
+    <string name="new_vault_name">Vault</string>
+    <string name="dialog_new_vault">New vault</string>
+    <string name="dialog_new_vault_text">Files you put in a vault are encrypted and open only with its password. Without the password they cannot be recovered.</string>
+    <string name="vault_name">Folder name</string>
+    <string name="vault_password">Password</string>
+    <string name="vault_password_again">Password again</string>
+    <string name="vault_password_short">Use at least 8 characters.</string>
+    <string name="vault_password_mismatch">The passwords do not match.</string>
+    <string name="vault_password_wrong">Wrong password. Try again.</string>
+    <string name="dialog_unlock_vault">Unlock %1$s</string>
+    <string name="message_vault_locked">Vault locked.</string>
+    <string name="message_vault_name_taken">A network folder already uses this name. Rename the vault folder and try again.</string>
+    <string name="message_vault_busy">An app is still using a file in the vault. Close it and try again.</string>
+    <string name="message_vault_failed">The vault could not be opened. Try again.</string>
 </resources>
