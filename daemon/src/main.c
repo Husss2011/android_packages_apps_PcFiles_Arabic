@@ -4,10 +4,15 @@
  * unmounts it again. Files talks to it over a Unix socket with the line protocol in README.md.
  *
  *   pc-sharesd                              serve on init's socket (/dev/socket/pc_sharesd)
- *   pc-sharesd --socket PATH [--media DIR]  serve on PATH; DIR replaces /data/media (host trials, no mounts)
+ *   pc-sharesd --socket PATH [--media DIR] [--smb DIR]
+ *                                           serve on PATH; DIR replaces /data/media and /data/misc/pc_smb (host trials,
+ *                                           no mounts, no file server)
  *
  * SMB (cifs) and NFS are mounted by the kernel. For the shares Files serves itself (SFTP, FTP, WebDAV) the
  * service only opens /dev/fuse, mounts it and hands the descriptor to Files.
+ *
+ * It is also the file server's side that needs root: the folders a user shares over SMB (SERVER_* requests), served by
+ * the kernel's ksmbd through ksmbd-tools' ksmbd.mountd, which it configures, starts and stops.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -16,9 +21,12 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -55,9 +63,13 @@ struct request {
 
 struct env {
 	const char *media; /* /data/media */
+	const char *smb; /* the file server's state: /data/misc/pc_smb */
+	const char *run; /* ksmbd-tools' run folder (its lock), and the file server's owner: /mnt/pc_smb */
 	unsigned peer_uid;
 	int trust_self; /* host trials */
 };
+
+static int is_user_running(unsigned user);
 
 /* ---- the line protocol ---------------------------------------------------------------- */
 
@@ -486,6 +498,813 @@ static void do_list(int sock, const struct env *env)
 	reply(sock, "OK\n");
 }
 
+/* ---- the file server: folders of the user shared over SMB --------------------------------- */
+
+/*
+ * The kernel's SMB3 server (ksmbd) serves the folders; ksmbd-tools' ksmbd.mountd hands it the configuration and
+ * the logins. Both binaries are one, /vendor/bin/ksmbd.tools, which acts by the name it is started as (argv[0]).
+ * This service keeps what each user shares in <smb>/users/<user>.exports and the share account's NT hash in
+ * <smb>/users/<user>.account, writes ksmbd.conf and ksmbdpwd.db from them when the server starts, and starts and
+ * stops ksmbd.mountd. Files decides when (sharing on, a trusted network); <run>/owner says whose folders run now.
+ */
+
+#define SMB_DIR "/data/misc/pc_smb"
+#define SMB_RUN_DIR "/mnt/pc_smb" /* ksmbd-tools' rundir (BoardConfig.mk): tmpfs, so no lock outlives a restart */
+#define KSMBD_TOOLS "/vendor/bin/ksmbd.tools"
+#define KSMBD_CONTROL_CLASS "/sys/class/ksmbd-control"
+#define MAX_EXPORTS 32
+#define MAX_SHARE_NAME 63 /* bytes; ksmbd allows [1, 64) */
+#define MAX_ACCOUNT 47 /* bytes; ksmbd allows [1, 48) */
+#define MAX_PASSWORD 128 /* bytes of UTF-8; ksmbd allows [0, 129) */
+#define MAX_HOST 15 /* a NetBIOS name */
+#define MAX_IFACE 15 /* IFNAMSIZ - 1 */
+#define MAX_IFACES 63 /* a list of them, comma separated */
+#define CONF_CAP 32768
+#define TOOL_WAIT_MS 15000
+
+struct export {
+	char name[MAX_SHARE_NAME + 1];
+	char path[PATH_CAP]; /* relative to the user's storage; empty is all of it */
+	int ro, guest;
+};
+
+struct owner {
+	unsigned user;
+	char host[MAX_HOST + 1];
+	char iface[MAX_IFACES + 1];
+};
+
+static void build_smb_path(const struct env *env, const char *rest, char *out, size_t cap)
+{
+	snprintf(out, cap, "%s/%s", env->smb, rest);
+}
+
+static void build_user_file(const struct env *env, unsigned user, const char *suffix, char *out, size_t cap)
+{
+	snprintf(out, cap, "%s/users/%u.%s", env->smb, user, suffix);
+}
+
+static int prepare_server_dirs(const struct env *env)
+{
+	static const char *const SUBDIRS[] = { "", "/ksmbd", "/users" };
+	char path[PATH_CAP];
+	for (size_t i = 0; i < sizeof SUBDIRS / sizeof *SUBDIRS; i++) {
+		snprintf(path, sizeof path, "%s%s", env->smb, SUBDIRS[i]);
+		if (mkdir(path, 0700) && errno != EEXIST)
+			return -1;
+	}
+	return mkdir(env->run, 0700) && errno != EEXIST ? -1 : 0;
+}
+
+/* The whole file in buf (NUL terminated); its length, or -1. */
+static ssize_t read_file(const char *path, char *buf, size_t cap)
+{
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	size_t n = 0;
+	if (fd < 0)
+		return -1;
+	for (;;) {
+		ssize_t got = read(fd, buf + n, cap - 1 - n);
+		if (got < 0 && errno == EINTR)
+			continue;
+		if (got <= 0)
+			break;
+		n += (size_t)got;
+		if (n == cap - 1)
+			break;
+	}
+	close(fd);
+	buf[n] = 0;
+	return (ssize_t)n;
+}
+
+/* Through a temporary file and rename, so a reader never sees half of it; only root reads it. */
+static int write_file(const char *path, const char *text)
+{
+	char tmp[PATH_CAP + 8];
+	size_t n = strlen(text), done = 0;
+	snprintf(tmp, sizeof tmp, "%s.new", path);
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return -1;
+	while (done < n) {
+		ssize_t put = write(fd, text + done, n - done);
+		if (put < 0 && errno == EINTR)
+			continue;
+		if (put <= 0)
+			break;
+		done += (size_t)put;
+	}
+	int failed = done != n || fsync(fd);
+	close(fd);
+	if (failed || rename(tmp, path)) {
+		unlink(tmp);
+		return -1;
+	}
+	return 0;
+}
+
+/* Appends to a text being built; -1 once it no longer fits. */
+static int append(char *out, size_t cap, size_t *n, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+
+static int append(char *out, size_t cap, size_t *n, const char *fmt, ...)
+{
+	va_list args;
+	if (*n >= cap)
+		return -1;
+	va_start(args, fmt);
+	int put = vsnprintf(out + *n, cap - *n, fmt, args);
+	va_end(args);
+	if (put < 0 || (size_t)put >= cap - *n) {
+		*n = cap;
+		return -1;
+	}
+	*n += (size_t)put;
+	return 0;
+}
+
+/* ---- names ---- */
+
+/* A share's name: what clients type after \\server\. No character Windows refuses in one, nothing ksmbd.conf reads
+ * as syntax ([ ] = ; #), and none of the names it keeps for itself. */
+static int is_valid_share_name(const char *name)
+{
+	static const char *const RESERVED[] = { "global", "ipc$", "homes", "printers", "print$" };
+	size_t n = strlen(name);
+	if (!n || n > MAX_SHARE_NAME || name[0] == '.' || name[0] == ' ' || name[n - 1] == ' ')
+		return 0;
+	for (size_t i = 0; i < n; i++)
+		if ((unsigned char)name[i] < ' ' || name[i] == 0x7f || strchr("\\/:*?\"<>|[]=;,+#%", name[i]))
+			return 0;
+	for (size_t i = 0; i < sizeof RESERVED / sizeof *RESERVED; i++)
+		if (!strcasecmp(name, RESERVED[i]))
+			return 0;
+	return 1;
+}
+
+static int is_valid_account(const char *user)
+{
+	size_t n = strlen(user);
+	if (!n || n > MAX_ACCOUNT || user[0] == '.' || user[0] == '-' || !strcmp(user, "nobody"))
+		return 0;
+	for (size_t i = 0; i < n; i++)
+		if (!isalnum((unsigned char)user[i]) && !strchr("._-", user[i]))
+			return 0;
+	return 1;
+}
+
+/* The computer's name on the network: a NetBIOS name, letters, digits and hyphens. */
+static int is_valid_host(const char *host)
+{
+	size_t n = strlen(host);
+	if (!n || n > MAX_HOST || host[0] == '-')
+		return 0;
+	for (size_t i = 0; i < n; i++)
+		if (!isalnum((unsigned char)host[i]) && host[i] != '-')
+			return 0;
+	return 1;
+}
+
+/* "eth0" or "eth0,wlan0": the interfaces of the private networks, each a valid interface name. */
+static int is_valid_ifaces(const char *ifaces)
+{
+	size_t n = strlen(ifaces), len = 0;
+	if (!n || n > MAX_IFACES || ifaces[0] == ',' || ifaces[n - 1] == ',')
+		return 0;
+	for (size_t i = 0; i < n; i++) {
+		len = ifaces[i] == ',' ? 0 : len + 1;
+		if (len > MAX_IFACE || (ifaces[i] == ',' && i > 0 && ifaces[i - 1] == ','))
+			return 0;
+		if (!isalnum((unsigned char)ifaces[i]) && !strchr("._-,", ifaces[i]))
+			return 0;
+	}
+	return 1;
+}
+
+/* "Music" or "Documents/Work": no "." or ".." parts, no empty ones, nothing ksmbd.conf reads as a comment (; #). */
+static int is_valid_relative_path(const char *path)
+{
+	size_t n = strlen(path);
+	if (n >= PATH_CAP - ROOT_CAP || path[0] == '/' || (n && (path[n - 1] == '/' || path[n - 1] == ' ')))
+		return 0;
+	for (size_t i = 0; i < n; i++)
+		if ((unsigned char)path[i] < ' ' || path[i] == 0x7f || path[i] == ';' || path[i] == '#')
+			return 0;
+	for (const char *part = path; *part;) {
+		const char *end = strchr(part, '/');
+		size_t len = end ? (size_t)(end - part) : strlen(part);
+		if (!len || (len == 1 && part[0] == '.') || (len == 2 && part[0] == '.' && part[1] == '.'))
+			return 0;
+		part += len + (end ? 1 : 0);
+	}
+	return 1;
+}
+
+/* Android/data and Android/obb hold other apps' private files. */
+static int is_private_app_dir(const char *tail)
+{
+	static const char *const PRIVATE[] = { "/Android/data", "/Android/obb" };
+	for (size_t i = 0; i < sizeof PRIVATE / sizeof *PRIVATE; i++) {
+		size_t n = strlen(PRIVATE[i]);
+		if (!strncasecmp(tail, PRIVATE[i], n) && (!tail[n] || tail[n] == '/'))
+			return 1;
+	}
+	return 0;
+}
+
+/* The folder on the lower file system (<media>/<user>/<path>), with every link resolved and still inside the
+ * user's storage. The kernel serves it from there: ksmbd has no view of /storage. */
+static int resolve_export_path(const struct env *env, unsigned user, const char *rel, char *out, size_t cap)
+{
+	char base[ROOT_CAP], joined[PATH_CAP], real_base[PATH_MAX], real[PATH_MAX];
+	struct stat st;
+	snprintf(base, sizeof base, "%s/%u", env->media, user);
+	snprintf(joined, sizeof joined, "%s%s%s", base, *rel ? "/" : "", rel);
+	if (!realpath(base, real_base) || !realpath(joined, real))
+		return -1;
+	size_t n = strlen(real_base);
+	if (strncmp(real, real_base, n) || (real[n] && real[n] != '/') || is_private_app_dir(real + n))
+		return -1;
+	if (stat(real, &st) || !S_ISDIR(st.st_mode) || strchr(real, ';') || strchr(real, '#'))
+		return -1;
+	snprintf(out, cap, "%s", real);
+	return 0;
+}
+
+/* ---- what a user shares ---- */
+
+static int read_exports(const struct env *env, unsigned user, struct export *out, int max)
+{
+	static char text[MAX_EXPORTS * (PATH_CAP * 3 + 256)];
+	static struct request r;
+	char path[PATH_CAP];
+	int count = 0;
+	build_user_file(env, user, "exports", path, sizeof path);
+	if (read_file(path, text, sizeof text) < 0)
+		return 0;
+	char *save = NULL;
+	for (char *line = strtok_r(text, "\n", &save); line && count < max; line = strtok_r(NULL, "\n", &save)) {
+		if (parse_request(line, &r) || strcmp(r.word, "EXPORT") || !is_valid_share_name(get(&r, "name")) ||
+		    !is_valid_relative_path(get(&r, "path")))
+			continue;
+		struct export *e = &out[count++];
+		snprintf(e->name, sizeof e->name, "%s", get(&r, "name"));
+		snprintf(e->path, sizeof e->path, "%s", get(&r, "path"));
+		e->ro = !strcmp(get(&r, "ro"), "1");
+		e->guest = !strcmp(get(&r, "guest"), "1");
+	}
+	return count;
+}
+
+/* "EXPORT name=... path=... ro=... guest=..." with a newline: the file's lines and SERVER_STATUS' are the same. */
+static void build_export_line(const struct export *e, char *out, size_t cap)
+{
+	char name[MAX_SHARE_NAME * 3 + 1], path[PATH_CAP * 3];
+	encode_value(e->name, name, sizeof name);
+	encode_value(e->path, path, sizeof path);
+	snprintf(out, cap, "EXPORT name=%s path=%s ro=%d guest=%d\n", name, path, e->ro, e->guest);
+}
+
+static int write_exports(const struct env *env, unsigned user, const struct export *exports, int count)
+{
+	static char text[MAX_EXPORTS * (PATH_CAP * 3 + 256)];
+	char path[PATH_CAP], line[PATH_CAP * 3 + 256];
+	size_t n = 0;
+	text[0] = 0;
+	for (int i = 0; i < count; i++) {
+		build_export_line(&exports[i], line, sizeof line);
+		if (append(text, sizeof text, &n, "%s", line))
+			return -1;
+	}
+	build_user_file(env, user, "exports", path, sizeof path);
+	return write_file(path, text);
+}
+
+static int find_export(const struct export *exports, int count, const char *name)
+{
+	for (int i = 0; i < count; i++)
+		if (!strcasecmp(exports[i].name, name))
+			return i;
+	return -1;
+}
+
+/* The share account's name, from "<user>:<hash>" in <user>.account; empty when there is none. */
+static void read_account(const struct env *env, unsigned user, char *line, size_t cap, char *name, size_t name_cap)
+{
+	char path[PATH_CAP];
+	build_user_file(env, user, "account", path, sizeof path);
+	name[0] = 0;
+	if (read_file(path, line, cap) <= 0) {
+		line[0] = 0;
+		return;
+	}
+	char *colon = strchr(line, ':');
+	if (!colon || (size_t)(colon - line) >= name_cap) {
+		line[0] = 0;
+		return;
+	}
+	memcpy(name, line, (size_t)(colon - line));
+	name[colon - line] = 0;
+}
+
+/* ---- the NT hash ksmbdpwd.db holds: MD4 of the password in UTF-16LE (RFC 1320, MS-NLMP) ---- */
+
+static uint32_t rotl32(uint32_t v, int s)
+{
+	return v << s | v >> (32 - s);
+}
+
+static void md4_block(uint32_t h[4], const unsigned char *p)
+{
+	static const int ORDER[3][16] = {
+		{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 },
+		{ 0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15 },
+		{ 0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15 },
+	};
+	static const int SHIFTS[3][4] = { { 3, 7, 11, 19 }, { 3, 5, 9, 13 }, { 3, 9, 11, 15 } };
+	static const uint32_t ADD[3] = { 0, 0x5A827999u, 0x6ED9EBA1u };
+	uint32_t x[16], v[4] = { h[0], h[1], h[2], h[3] };
+	for (int i = 0; i < 16; i++)
+		x[i] = (uint32_t)p[4 * i] | (uint32_t)p[4 * i + 1] << 8 | (uint32_t)p[4 * i + 2] << 16 |
+		       (uint32_t)p[4 * i + 3] << 24;
+	for (int round = 0; round < 3; round++)
+		for (int i = 0; i < 16; i++) {
+			/* Steps go a, d, c, b: the one changed is v[t], the other three follow it in order. */
+			int t = (4 - i % 4) % 4;
+			uint32_t b = v[(t + 1) % 4], c = v[(t + 2) % 4], d = v[(t + 3) % 4];
+			uint32_t f = round == 0 ? (b & c) | (~b & d) : round == 1 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
+			v[t] = rotl32(v[t] + f + x[ORDER[round][i]] + ADD[round], SHIFTS[round][i % 4]);
+		}
+	for (int i = 0; i < 4; i++)
+		h[i] += v[i];
+}
+
+static void md4(const unsigned char *data, size_t len, unsigned char out[16])
+{
+	uint32_t h[4] = { 0x67452301u, 0xefcdab89u, 0x98badcfeu, 0x10325476u };
+	unsigned char tail[128] = { 0 };
+	size_t full = len - len % 64, rest = len % 64;
+	uint64_t bits = (uint64_t)len * 8;
+	for (size_t i = 0; i < full; i += 64)
+		md4_block(h, data + i);
+	memcpy(tail, data + full, rest);
+	tail[rest] = 0x80;
+	size_t tail_len = rest < 56 ? 64 : 128;
+	for (int i = 0; i < 8; i++)
+		tail[tail_len - 8 + i] = (unsigned char)(bits >> (8 * i));
+	for (size_t i = 0; i < tail_len; i += 64)
+		md4_block(h, tail + i);
+	for (int i = 0; i < 16; i++)
+		out[i] = (unsigned char)(h[i / 4] >> (8 * (i % 4)));
+}
+
+/* One UTF-8 character: its length and code point, or 0 for bytes that are not UTF-8. */
+static int decode_utf8(const unsigned char *p, uint32_t *cp)
+{
+	static const uint32_t MIN[4] = { 0, 0x80, 0x800, 0x10000 };
+	int len = p[0] < 0x80 ? 1 : (p[0] & 0xE0) == 0xC0 ? 2 : (p[0] & 0xF0) == 0xE0 ? 3 : (p[0] & 0xF8) == 0xF0 ? 4 : 0;
+	if (!len)
+		return 0;
+	uint32_t value = len == 1 ? p[0] : (uint32_t)(p[0] & (0x7F >> len));
+	for (int i = 1; i < len; i++) {
+		if ((p[i] & 0xC0) != 0x80)
+			return 0;
+		value = value << 6 | (p[i] & 0x3F);
+	}
+	if (value < MIN[len - 1] || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF))
+		return 0;
+	*cp = value;
+	return len;
+}
+
+static int build_nt_hash(const char *password, unsigned char hash[16])
+{
+	unsigned char utf16[MAX_PASSWORD * 4];
+	size_t n = 0;
+	if (strlen(password) > MAX_PASSWORD)
+		return -1;
+	for (const unsigned char *p = (const unsigned char *)password; *p;) {
+		uint32_t cp = 0;
+		int len = decode_utf8(p, &cp);
+		if (!len || n + 4 > sizeof utf16)
+			return -1;
+		p += len;
+		uint32_t units[2] = { cp, 0 };
+		int count = 1;
+		if (cp >= 0x10000) {
+			units[0] = 0xD800 | ((cp - 0x10000) >> 10);
+			units[1] = 0xDC00 | ((cp - 0x10000) & 0x3FF);
+			count = 2;
+		}
+		for (int i = 0; i < count; i++) {
+			utf16[n++] = (unsigned char)(units[i] & 0xFF);
+			utf16[n++] = (unsigned char)(units[i] >> 8);
+		}
+	}
+	md4(utf16, n, hash);
+	memset(utf16, 0, sizeof utf16);
+	return 0;
+}
+
+static void encode_base64(const unsigned char *in, size_t len, char *out)
+{
+	static const char ALPHABET[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	size_t o = 0;
+	for (size_t i = 0; i < len; i += 3) {
+		uint32_t v = (uint32_t)in[i] << 16 | (i + 1 < len ? (uint32_t)in[i + 1] << 8 : 0) | (i + 2 < len ? (uint32_t)in[i + 2] : 0);
+		out[o++] = ALPHABET[v >> 18 & 63];
+		out[o++] = ALPHABET[v >> 12 & 63];
+		out[o++] = i + 1 < len ? ALPHABET[v >> 6 & 63] : '=';
+		out[o++] = i + 2 < len ? ALPHABET[v & 63] : '=';
+	}
+	out[o] = 0;
+}
+
+/* ---- ksmbd.conf ---- */
+
+static int has_guest_export(const struct export *exports, int count)
+{
+	for (int i = 0; i < count; i++)
+		if (exports[i].guest)
+			return 1;
+	return 0;
+}
+
+/* Without a guest share nobody gets in without the account: no guest mapping, no anonymous IPC$. */
+static int build_conf_global(const struct owner *o, int has_guest, char *out, size_t cap, size_t *n)
+{
+	return append(out, cap, n,
+		      "[global]\n"
+		      "\tnetbios name = %s\n"
+		      "\tserver string = %s\n"
+		      "\tworkgroup = WORKGROUP\n"
+		      "\tmap to guest = %s\n"
+		      "\trestrict anonymous = %d\n"
+		      "\tserver min protocol = SMB2_10\n"
+		      "\tbind interfaces only = yes\n"
+		      "\tinterfaces = %s\n"
+		      "\tsmb2 leases = yes\n"
+		      "\tdeadtime = 15\n",
+		      o->host, o->host, has_guest ? "bad user" : "never", has_guest ? 0 : 2, o->iface);
+}
+
+/*
+ * Everyone who connects reads and writes as media_rw, like the storage service: files get media_rw's group and
+ * 0660 (0770 for folders), which MediaProvider's FUSE daemon (in the media_rw group) reads and writes. No DOS
+ * attributes in xattrs, no crossing into other mounts (the shares Files mounts in ~/mnt), no symlinks followed.
+ */
+static int build_conf_share(const struct env *env, unsigned user, const struct export *e, const char *account,
+			    char *out, size_t cap, size_t *n)
+{
+	char real[PATH_MAX];
+	if (resolve_export_path(env, user, e->path, real, sizeof real))
+		return 0; /* a folder that is gone is left out; the others still start */
+	int failed = append(out, cap, n,
+			    "\n[%s]\n"
+			    "\tpath = %s\n"
+			    "\tread only = %s\n"
+			    "\tguest ok = %s\n"
+			    "\tbrowseable = yes\n"
+			    "\tforce user = media_rw\n"
+			    "\tforce group = media_rw\n"
+			    "\tcreate mask = 0660\n"
+			    "\tdirectory mask = 0770\n"
+			    "\tstore dos attributes = no\n"
+			    "\tcrossmnt = no\n"
+			    "\tfollow symlinks = no\n",
+			    e->name, real, e->ro || e->guest ? "yes" : "no", e->guest ? "yes" : "no");
+	if (!failed && !e->guest)
+		failed = append(out, cap, n, "\tvalid users = %s\n", account);
+	return failed;
+}
+
+static int build_conf(const struct env *env, const struct owner *o, const struct export *exports, int count,
+		      const char *account, char *out, size_t cap)
+{
+	size_t n = 0;
+	out[0] = 0;
+	if (build_conf_global(o, has_guest_export(exports, count), out, cap, &n))
+		return -1;
+	for (int i = 0; i < count; i++) {
+		if (!exports[i].guest && !*account)
+			continue;
+		if (build_conf_share(env, o->user, &exports[i], account, out, cap, &n))
+			return -1;
+	}
+	return 0;
+}
+
+/* ---- ksmbd.mountd and ksmbd.control ---- */
+
+/* ksmbd.tools started as argv0 (ksmbd.mountd detaches once its manager runs, so this returns then). */
+static int run_tool(const char *argv0, const char *arg)
+{
+	char *argv[] = { (char *)argv0, (char *)arg, NULL };
+	signal(SIGCHLD, SIG_DFL);
+	pid_t pid = fork();
+	if (pid < 0)
+		return -1;
+	if (pid == 0) {
+		execv(KSMBD_TOOLS, argv);
+		_exit(127);
+	}
+	int status = 0;
+	for (int waited = 0; waited < TOOL_WAIT_MS; waited += 100) {
+		pid_t done = waitpid(pid, &status, WNOHANG);
+		if (done == pid)
+			return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+		if (done < 0 && errno != EINTR)
+			return -1;
+		usleep(100 * 1000);
+	}
+	kill(pid, SIGKILL);
+	waitpid(pid, &status, 0);
+	return -1;
+}
+
+/* The manager of ksmbd.mountd, from its lock: 0 when none runs. */
+static pid_t find_mountd(const struct env *env)
+{
+	char path[PATH_CAP], text[32], cmdline[64];
+	snprintf(path, sizeof path, "%s/ksmbd.lock", env->run);
+	if (read_file(path, text, sizeof text) <= 0)
+		return 0;
+	pid_t pid = (pid_t)strtol(text, NULL, 10);
+	if (pid <= 1 || kill(pid, 0))
+		return 0;
+	snprintf(path, sizeof path, "/proc/%d/cmdline", (int)pid);
+	return read_file(path, cmdline, sizeof cmdline) > 0 && !strcmp(cmdline, "ksmbd.mountd") ? pid : 0;
+}
+
+static int is_server_supported(void)
+{
+	return !access(KSMBD_TOOLS, X_OK) && !access(KSMBD_CONTROL_CLASS, F_OK);
+}
+
+static void build_owner_path(const struct env *env, char *out, size_t cap)
+{
+	snprintf(out, cap, "%s/owner", env->run);
+}
+
+/* "<user> <host> <iface>": whose folders the running server shares, under which name, on which interface. */
+static int read_owner(const struct env *env, struct owner *o)
+{
+	char path[PATH_CAP], text[160];
+	build_owner_path(env, path, sizeof path);
+	memset(o, 0, sizeof *o);
+	if (read_file(path, text, sizeof text) <= 0)
+		return -1;
+	return sscanf(text, "%u %15s %63s", &o->user, o->host, o->iface) == 3 ? 0 : -1;
+}
+
+static int write_owner(const struct env *env, const struct owner *o)
+{
+	char path[PATH_CAP], text[160];
+	build_owner_path(env, path, sizeof path);
+	snprintf(text, sizeof text, "%u %s %s\n", o->user, o->host, o->iface);
+	return write_file(path, text);
+}
+
+/*
+ * Stops ksmbd.mountd and the kernel's server (ksmbd.control -s writes kill_server even when mountd is gone), and
+ * waits until the old manager is gone: while it lives, its lock keeps a new ksmbd.mountd from starting.
+ */
+static void stop_server(const struct env *env)
+{
+	char path[PATH_CAP];
+	run_tool("ksmbd.control", "-s");
+	for (int waited = 0; waited < TOOL_WAIT_MS && find_mountd(env); waited += 100)
+		usleep(100 * 1000);
+	build_owner_path(env, path, sizeof path);
+	unlink(path);
+}
+
+/*
+ * Writes the configuration of o's folders and makes the server run it: started when it is not running, restarted
+ * when anything changed (a share removed or made read only must stop working at once, and ksmbd reads its global
+ * options only when it starts), left alone when nothing did.
+ */
+static const char *apply_server(const struct env *env, const struct owner *o)
+{
+	static struct export exports[MAX_EXPORTS];
+	static char conf[CONF_CAP], old_conf[CONF_CAP];
+	char account_line[256], account[MAX_ACCOUNT + 1], conf_path[PATH_CAP], pwddb_path[PATH_CAP], old_pwddb[256];
+	struct owner running;
+	if (!is_server_supported())
+		return "unsupported";
+	if (prepare_server_dirs(env))
+		return "start_failed";
+	int count = read_exports(env, o->user, exports, MAX_EXPORTS);
+	read_account(env, o->user, account_line, sizeof account_line, account, sizeof account);
+	if (!count)
+		return "no_shares";
+	if (!*account && count > 0 && !has_guest_export(exports, count))
+		return "no_account";
+	if (build_conf(env, o, exports, count, account, conf, sizeof conf))
+		return "too_many";
+	build_smb_path(env, "ksmbd/ksmbd.conf", conf_path, sizeof conf_path);
+	build_smb_path(env, "ksmbd/ksmbdpwd.db", pwddb_path, sizeof pwddb_path);
+	int had_conf = read_file(conf_path, old_conf, sizeof old_conf) >= 0;
+	int had_pwddb = read_file(pwddb_path, old_pwddb, sizeof old_pwddb) >= 0;
+	int is_running = find_mountd(env) != 0 && !read_owner(env, &running);
+	int is_same = is_running && had_conf && had_pwddb && running.user == o->user && !strcmp(old_conf, conf) &&
+		      !strcmp(old_pwddb, account_line);
+	if (is_same)
+		return NULL;
+	if (write_file(conf_path, conf) || write_file(pwddb_path, account_line))
+		return "start_failed";
+	if (is_running || find_mountd(env))
+		stop_server(env);
+	if (run_tool("ksmbd.mountd", NULL) || write_owner(env, o)) {
+		stop_server(env);
+		return "start_failed";
+	}
+	return NULL;
+}
+
+/* After a user's folders or account changed: a running server of theirs picks it up. */
+static const char *refresh_server(const struct env *env, unsigned user)
+{
+	struct owner o;
+	if (read_owner(env, &o) || o.user != user || !find_mountd(env))
+		return NULL;
+	const char *err = apply_server(env, &o);
+	/* No folder left: the server has nothing to share and stops. */
+	if (err && !strcmp(err, "no_shares")) {
+		stop_server(env);
+		return NULL;
+	}
+	return err;
+}
+
+static unsigned peer_user(const struct env *env)
+{
+	return env->peer_uid / AID_USER_OFFSET;
+}
+
+static void reply_server_result(int sock, const char *err)
+{
+	if (err)
+		return reply_error(sock, err, 0);
+	reply(sock, "OK\n");
+}
+
+/* ---- the requests ---- */
+
+static void do_server_status(int sock, const struct env *env, const struct request *r)
+{
+	(void)r;
+	static struct export exports[MAX_EXPORTS];
+	char line[PATH_CAP * 3 + 256], account_line[256], account[MAX_ACCOUNT + 1];
+	struct owner o;
+	unsigned user = peer_user(env);
+	int count = read_exports(env, user, exports, MAX_EXPORTS);
+	for (int i = 0; i < count; i++) {
+		build_export_line(&exports[i], line, sizeof line);
+		reply(sock, line);
+	}
+	read_account(env, user, account_line, sizeof account_line, account, sizeof account);
+	memset(account_line, 0, sizeof account_line);
+	if (*account) {
+		snprintf(line, sizeof line, "ACCOUNT user=%s\n", account);
+		reply(sock, line);
+	}
+	int is_running = find_mountd(env) != 0 && !read_owner(env, &o);
+	snprintf(line, sizeof line, "OK running=%d mine=%d supported=%d\n", is_running, is_running && o.user == user,
+		 is_server_supported());
+	reply(sock, line);
+}
+
+/* SERVER_ACCOUNT user=<name> pass=<password>: the one account of the password shares. */
+static void do_server_account(int sock, const struct env *env, const struct request *r)
+{
+	unsigned char hash[16];
+	char b64[32], line[128], path[PATH_CAP];
+	if (!is_valid_account(get(r, "user")) || !*get(r, "pass") || build_nt_hash(get(r, "pass"), hash))
+		return reply_error(sock, "bad_request", 0);
+	if (prepare_server_dirs(env))
+		return reply_error(sock, "failed", errno);
+	encode_base64(hash, sizeof hash, b64);
+	memset(hash, 0, sizeof hash);
+	snprintf(line, sizeof line, "%s:%s\n", get(r, "user"), b64);
+	build_user_file(env, peer_user(env), "account", path, sizeof path);
+	int failed = write_file(path, line);
+	memset(line, 0, sizeof line);
+	memset(b64, 0, sizeof b64);
+	if (failed)
+		return reply_error(sock, "failed", errno);
+	reply_server_result(sock, refresh_server(env, peer_user(env)));
+}
+
+/* SERVER_EXPORT name= path= ro= guest= [old=]: adds a share, or replaces the one called old (or name). */
+static void do_server_export(int sock, const struct env *env, const struct request *r)
+{
+	static struct export exports[MAX_EXPORTS];
+	char real[PATH_MAX];
+	unsigned user = peer_user(env);
+	const char *name = get(r, "name"), *path = get(r, "path"), *old = *get(r, "old") ? get(r, "old") : name;
+	if (!is_valid_share_name(name) || !is_valid_relative_path(path))
+		return reply_error(sock, "bad_request", 0);
+	if (resolve_export_path(env, user, path, real, sizeof real))
+		return reply_error(sock, "bad_path", errno);
+	if (prepare_server_dirs(env))
+		return reply_error(sock, "failed", errno);
+	int count = read_exports(env, user, exports, MAX_EXPORTS);
+	int at = find_export(exports, count, old);
+	int clash = find_export(exports, count, name);
+	if (clash >= 0 && clash != at)
+		return reply_error(sock, "name_taken", 0);
+	if (at < 0 && count == MAX_EXPORTS)
+		return reply_error(sock, "too_many", 0);
+	struct export *e = &exports[at >= 0 ? at : count++];
+	snprintf(e->name, sizeof e->name, "%s", name);
+	snprintf(e->path, sizeof e->path, "%s", path);
+	e->guest = !strcmp(get(r, "guest"), "1");
+	e->ro = e->guest || !strcmp(get(r, "ro"), "1");
+	if (write_exports(env, user, exports, count))
+		return reply_error(sock, "failed", errno);
+	reply_server_result(sock, refresh_server(env, user));
+}
+
+static void do_server_unexport(int sock, const struct env *env, const struct request *r)
+{
+	static struct export exports[MAX_EXPORTS];
+	unsigned user = peer_user(env);
+	int count = read_exports(env, user, exports, MAX_EXPORTS);
+	int at = find_export(exports, count, get(r, "name"));
+	if (at < 0)
+		return reply(sock, "OK\n");
+	memmove(&exports[at], &exports[at + 1], sizeof *exports * (size_t)(count - at - 1));
+	if (write_exports(env, user, exports, count - 1))
+		return reply_error(sock, "failed", errno);
+	reply_server_result(sock, refresh_server(env, user));
+}
+
+/* SERVER_START host=<name> iface=<interfaces>: serve the caller's folders on those network interfaces only. */
+static void do_server_start(int sock, const struct env *env, const struct request *r)
+{
+	struct owner o = { .user = peer_user(env) };
+	if (!is_valid_host(get(r, "host")) || !is_valid_ifaces(get(r, "iface")))
+		return reply_error(sock, "bad_request", 0);
+	snprintf(o.host, sizeof o.host, "%s", get(r, "host"));
+	snprintf(o.iface, sizeof o.iface, "%s", get(r, "iface"));
+	for (char *p = o.host; *p; p++)
+		*p = (char)toupper((unsigned char)*p);
+	reply_server_result(sock, apply_server(env, &o));
+}
+
+/* SERVER_STOP: only the user whose folders run (or root) stops them. */
+static void do_server_stop(int sock, const struct env *env, const struct request *r)
+{
+	(void)r;
+	struct owner o;
+	if (!read_owner(env, &o) && o.user != peer_user(env) && env->peer_uid != 0)
+		return reply_error(sock, "denied", 0);
+	stop_server(env);
+	reply(sock, "OK\n");
+}
+
+/* A user that stopped (logged out) shares nothing: its storage is locked again. Runs in the main loop. */
+static void sweep_server(const struct env *env)
+{
+	struct owner o;
+	char path[PATH_CAP];
+	if (read_owner(env, &o) || is_user_running(o.user))
+		return;
+	build_owner_path(env, path, sizeof path);
+	unlink(path);
+	/* SIGCHLD is ignored here: the child needs no wait. */
+	if (fork() == 0) {
+		char *argv[] = { "ksmbd.control", "-s", NULL };
+		execv(KSMBD_TOOLS, argv);
+		_exit(127);
+	}
+}
+
+static const struct {
+	const char *word;
+	void (*handle)(int sock, const struct env *env, const struct request *r);
+} SERVER_REQUESTS[] = {
+	{ "SERVER_STATUS", do_server_status },
+	{ "SERVER_ACCOUNT", do_server_account },
+	{ "SERVER_EXPORT", do_server_export },
+	{ "SERVER_UNEXPORT", do_server_unexport },
+	{ "SERVER_START", do_server_start },
+	{ "SERVER_STOP", do_server_stop },
+};
+
+/* 1 when the request was one of the file server's. */
+static int serve_server_request(int sock, const struct env *env, const struct request *r)
+{
+	for (size_t i = 0; i < sizeof SERVER_REQUESTS / sizeof *SERVER_REQUESTS; i++) {
+		if (strcmp(r->word, SERVER_REQUESTS[i].word))
+			continue;
+		SERVER_REQUESTS[i].handle(sock, env, r);
+		return 1;
+	}
+	return 0;
+}
+
 static void serve_client(int sock, const struct env *env)
 {
 	char line[LINE_MAX_LEN];
@@ -499,13 +1318,15 @@ static void serve_client(int sock, const struct env *env)
 	if (parse_request(line, &r))
 		return reply_error(sock, "bad_request", 0);
 	if (!strcmp(r.word, "PING"))
-		return reply(sock, "OK version=1\n");
+		return reply(sock, "OK version=2\n");
 	if (!strcmp(r.word, "MOUNT"))
 		return do_mount(sock, env, &r);
 	if (!strcmp(r.word, "UNMOUNT"))
 		return do_unmount(sock, env, &r);
 	if (!strcmp(r.word, "LIST"))
 		return do_list(sock, env);
+	if (serve_server_request(sock, env, &r))
+		return;
 	reply_error(sock, "bad_request", 0);
 	memset(line, 0, sizeof line);
 	memset(&r, 0, sizeof r);
@@ -617,7 +1438,8 @@ static int wait_client(int server)
 
 int main(int argc, char **argv)
 {
-	struct env env = { .media = "/data/media" };
+	struct env env = { .media = "/data/media", .smb = SMB_DIR, .run = SMB_RUN_DIR };
+	char host_run[PATH_CAP];
 	const char *socket_path = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--socket") && i + 1 < argc)
@@ -626,6 +1448,11 @@ int main(int argc, char **argv)
 			env.media = argv[++i];
 		else if (!strcmp(argv[i], "--trust-self"))
 			env.trust_self = 1;
+		else if (!strcmp(argv[i], "--smb") && i + 1 < argc) {
+			env.smb = argv[++i];
+			snprintf(host_run, sizeof host_run, "%s/run", env.smb);
+			env.run = host_run;
+		}
 	}
 	signal(SIGCHLD, SIG_IGN);
 	int server = listen_on(socket_path);
@@ -636,6 +1463,7 @@ int main(int argc, char **argv)
 	for (;;) {
 		int client = wait_client(server);
 		sweep_stopped_users(&env);
+		sweep_server(&env);
 		if (client < 0)
 			continue;
 		struct ucred cred;

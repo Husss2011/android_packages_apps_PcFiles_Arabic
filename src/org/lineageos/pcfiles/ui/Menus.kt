@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
@@ -77,6 +78,7 @@ import org.lineageos.pcfiles.core.MenuRow
 import org.lineageos.pcfiles.core.OfflineFolder
 import org.lineageos.pcfiles.core.Place
 import org.lineageos.pcfiles.core.PlaceKind
+import org.lineageos.pcfiles.core.ServerPaths
 import org.lineageos.pcfiles.core.ShareConnection
 import org.lineageos.pcfiles.core.ShareMounts
 import org.lineageos.pcfiles.core.StorageRoots
@@ -218,6 +220,7 @@ private fun itemEntries(vm: FilesViewModel, entries: List<FileEntry>): MenuGroup
         singleFolder?.let { folder -> bookmarkEntry(vm, folder.path, isBookmarked) },
         singleFolder?.takeIf { vm.canKeepOffline(it.path) }?.let { folder -> offlineEntry(vm, folder.path) },
         singleFolder?.takeIf { vm.isVaultUnlocked(it.path) }?.let { folder -> lockVaultEntry(vm, folder.path) },
+        singleFolder?.let { folder -> networkShareEntry(vm, folder.path) },
     )
     val delete = listOf(
         MenuEntry(context.getString(R.string.action_trash), Icons.Filled.Delete, "Delete") { vm.trash(entries.map { it.path }) },
@@ -238,6 +241,18 @@ private fun bookmarkEntry(vm: FilesViewModel, path: String, isBookmarked: Boolea
         if (isBookmarked) Icons.Filled.BookmarkRemove else Icons.Filled.BookmarkAdd,
         "Ctrl+D",
     ) { vm.toggleBookmark(path) }
+}
+
+/** Share a folder on the network, or change how it is shared; null for a folder that cannot be shared. */
+@Composable
+private fun networkShareEntry(vm: FilesViewModel, path: String): MenuEntry? {
+    val context = LocalContext.current
+    val relative = StorageRoots.primary(vm.roots)?.path?.let { ServerPaths.relativeOf(path, it) } ?: return null
+    val existing = vm.services.server.status.value.shares.firstOrNull { it.path == relative }
+    return MenuEntry(
+        context.getString(if (existing == null) R.string.action_share_on_network else R.string.action_sharing_options),
+        Icons.Filled.Lan,
+    ) { vm.dialog = FilesDialog.ShareFolder(path, existing) }
 }
 
 /** Lock an open vault: its folder in ~/mnt goes away until the password is typed again. */

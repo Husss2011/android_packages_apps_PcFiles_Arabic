@@ -224,6 +224,58 @@ media scanner out of the shares.
   6 hours a day, too short for a mount (#559).
 - **Kernel**: SMB and NFS need `CONFIG_CIFS=y` and `CONFIG_NFS_FS=y` (`device/pc/pc_x86_64/kernel/config.d/netshares.config`).
 
+## Sharing folders
+
+The other way round: this PC serves folders to phones, TVs and other computers on the network, over SMB 2 and 3 (what
+Windows, macOS, Android file managers and media players open). **Off by default.**
+
+- **Where**: right-click a folder, **Share on the network** (or **Sharing options** for one already shared), and the
+  sidebar's **Share folders on the network** (Network section), the Sharing page: the switch, what the server is
+  doing, the computer's name (15 letters, digits or hyphens; it starts as the device name), the user name and
+  password, and the shared folders with their access, to change or stop.
+- **Per folder**: the name on the network (`\\NAME\<name>`), and who opens it: the people with the user name and
+  password (read only, or read and write), or anyone on the network (always read only). There is one user name and
+  password for all the password folders; the first folder with a password asks for them. Folders are the user's
+  own storage (any folder in it, or all of it), except other apps' private folders (`Android/data`,
+  `Android/obb`) and `~/mnt` (the network shares mounted there). Sharing a folder while the switch is off turns it
+  on.
+- **Only on private networks**: wired networks and Wi-Fi with a password. On open Wi-Fi (no password, or Enhanced
+  Open) the server pauses and the page says so; mobile data is never used. The server listens only on the
+  interfaces of the private networks it is on (`bind interfaces only`), and follows the networks as they change.
+- **Found by others**: mDNS (`_smb._tcp`, `NsdManager`) for Android, macOS and Linux file managers; WS-Discovery
+  (UDP 3702, with its metadata over HTTP on 5357) puts the PC under Windows' Network as a computer, and an LLMNR
+  responder (UDP 5355) answers for its name, so `\\NAME` opens it on Windows. `\\<address>` always works; the
+  page shows both.
+- **How**: the kernel's SMB server (`ksmbd`, built in: `device/pc/pc_x86_64/kernel/config.d/smbserver.config`) with
+  its user space, [ksmbd-tools](https://github.com/cifsd-team/ksmbd-tools) (`external/ksmbd-tools`, built with GLib by
+  aospext into `/vendor/bin/ksmbd.tools`). `pc-sharesd` keeps each user's shares and the account (only the NT hash,
+  MD4 of the password, as SMB needs; the password itself is not kept anywhere) in `/data/misc/pc_smb/users`, writes
+  `ksmbd.conf` and `ksmbdpwd.db` in `/data/misc/pc_smb/ksmbd` when the server starts, and starts `ksmbd.mountd` and
+  stops it with `ksmbd.control -s` (the binary acts by the name it is started as). Each share is the folder on the
+  lower file system (`/data/media/<user>/...`, resolved and checked to stay in the user's storage); everyone reads and
+  writes it as `media_rw` (files 0660, folders 0770, group `media_rw`), like the storage service, so apps see the
+  new files at once. No DOS attributes in xattrs, no crossing into other mounts, no symlinks followed. A change to the
+  shares or the account restarts a running server, so a folder no longer shared stops working at once.
+- **Lifetime**: `SharingService` (foreground, `specialUse`, notification "Sharing folders") runs while the switch is
+  on, watches the networks and starts or pauses the server; at login (`ShareBootReceiver`) it starts again when the
+  switch was left on. `pc-sharesd` stops the server when the user who shares logs out (their storage is locked
+  again).
+
+### Protocol of the file server (pc-sharesd)
+
+One request per connection, like the mounts; values percent-coded UTF-8; the answer ends with `OK ...` or
+`ERR code=<code>` (`bad_request`, `bad_path`, `name_taken`, `too_many`, `no_shares`, `no_account`, `unsupported`,
+`denied`, `start_failed`, `failed`).
+
+| Request | Does |
+|---|---|
+| `SERVER_STATUS` | `EXPORT name= path= ro= guest=` per share of the caller, `ACCOUNT user=` when set, then `OK running= mine= supported=` |
+| `SERVER_ACCOUNT user= pass=` | sets the account (letters, digits, `._-`, up to 47; password up to 128 bytes) |
+| `SERVER_EXPORT name= path= ro= guest= [old=]` | adds a share, or replaces the one named `old` (or `name`); `path` is relative to the user's storage, empty is all of it; guest implies read only; up to 32 |
+| `SERVER_UNEXPORT name=` | removes a share |
+| `SERVER_START host= iface=` | runs the caller's shares under the NetBIOS name `host` on the interfaces `iface` (`eth0,wlan0`); nothing happens when the running server already has exactly that |
+| `SERVER_STOP` | stops the server (only its owner's Files, or root) |
+
 ## Cloud storage
 
 Cloud accounts are connections like the network shares (same form, same Network section of the sidebar, same
@@ -344,6 +396,9 @@ dragged, only under the user's volumes, through URI grants.
   `MenuLayout` (menu groups to rows with dividers). `src/vault/`: `VaultManager`; `ui/VaultDialogs.kt`.
 - `src/shares/`: `ShareManager`, `ShareRepository`, `ShareVault`, `DaemonLink`, the stores, `HttpLink`,
   `ServerFinder`, `ShareService`, `ShareBootReceiver`. `daemon/`: `pc-sharesd` (C), its `.rc` and SELinux files.
+- Sharing folders: `core/FileServer` (shares, name and account rules, network kinds, the `SERVER_*` protocol);
+  `src/server/`: `ServerManager`, `SharingService` (networks, mDNS), `Discovery` (WS-Discovery, its metadata, LLMNR);
+  `ui/SharingDialogs.kt`.
 - `src/`: `FilesApplication` and `FilesServices` (what every window shares), `FilesViewModel` (one window: tabs,
   listings, search, selection, the command table), `FileJobs`/`FileOperations`/`JobService` (operations),
   `StorageAccess`, `MtpDevices` (phones and cameras on USB), `FilesSettings`, `FileShareProvider`, `FileLauncher`,
@@ -393,6 +448,10 @@ jars of a previous build in `out/soong/.intermediates`; it builds no APK. In Soo
   header format allows it: only the master key's wrapping changes).
 - Recent is files changed lately (media store) plus files opened from this app, not every app's recent files.
 - SELinux: the device is permissive; the app runs as `platform_app` and its access under enforcing is not checked.
+- Sharing folders: not built or run yet (it compiles for the first time in the full build). Windows 10 and 11 refuse
+  guest (no password) access by default, so use a folder with a password there. No Kerberos, no NetBIOS name
+  service (UDP 137), no Time Machine. One user name and password for all the password folders. Files written by
+  other devices are not in the media store until it scans them. One user of the PC shares at a time.
 
 ## License
 
@@ -409,6 +468,11 @@ This app is part of LineageOS for PCs and builds on:
 - [JSch](https://github.com/mwiede/jsch) (mwiede's maintained fork of JCraft's JSch, BSD-style license): the SFTP
   client of the network shares.
 - [Apache Commons Net](https://commons.apache.org/proper/commons-net/) (Apache-2.0): the FTP and FTPS client.
+- [ksmbd-tools](https://github.com/cifsd-team/ksmbd-tools) by Namjae Jeon and contributors (GPL-2.0), with the Linux
+  kernel's ksmbd: the SMB server of Sharing folders, run by `pc-sharesd` as a separate program from our fork
+  (`external/ksmbd-tools`); [GLib](https://gitlab.gnome.org/GNOME/glib) (LGPL-2.1-or-later), which it needs.
+- [wsdd](https://github.com/christgau/wsdd) (MIT) and the WS-Discovery and Devices Profile specifications: the
+  reference for the messages Windows expects; `Discovery` is our own code.
 - [GNOME Files (Nautilus)](https://apps.gnome.org/Nautilus/): the behavior and layout reference; no code or
   assets were taken from it.
 - [freedesktop.org Trash specification](https://specifications.freedesktop.org/trash-spec/latest/): the layout

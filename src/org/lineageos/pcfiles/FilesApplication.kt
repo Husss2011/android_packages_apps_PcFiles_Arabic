@@ -13,6 +13,7 @@ import org.lineageos.pcfiles.core.StorageRoots
 import org.lineageos.pcfiles.core.TrashCans
 import org.lineageos.pcfiles.core.UndoHistory
 import org.lineageos.pcfiles.cloud.OfflineManager
+import org.lineageos.pcfiles.server.ServerManager
 import org.lineageos.pcfiles.shares.ShareManager
 import org.lineageos.pcfiles.vault.VaultManager
 
@@ -59,6 +60,9 @@ class FilesServices(val app: Application) {
     /** Folders of the connections kept on this device (README, "Cloud storage"). */
     val offline = OfflineManager(app, shares, { StorageRoots.primary(roots.value)?.path }) { changes.tryEmit(setOf(it)) }
 
+    /** Folders this PC shares on the network (README, "Sharing folders"); off until switched on. */
+    val server = ServerManager(app)
+
     /** Encrypted vault folders; an open one is served at ~/mnt/<name> (README, "Vaults"). */
     val vaults = VaultManager(app, shares, { StorageRoots.primary(roots.value)?.path }, ::onSharesChanged)
 
@@ -67,6 +71,7 @@ class FilesServices(val app: Application) {
         mtp.watch { mtpDevices.value = mtp.read() }
         Thread({ mtpDevices.value = mtp.read() }, "pcfiles-mtp-roots").start()
         Thread(shares::refresh, "pcfiles-shares-refresh").start()
+        Thread({ server.refresh() }, "pcfiles-server-refresh").start()
     }
 
     /** Tabs showing ~/mnt reload when a share comes or goes. */

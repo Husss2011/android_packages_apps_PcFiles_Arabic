@@ -250,7 +250,7 @@ private fun CloudSignInEffects(vm: FilesViewModel, form: ShareForm) {
 private fun ShareConnection.toCloudServer() = CloudServer(host.trim(), effectivePort, protocol == ShareProtocol.NEXTCLOUDS, CloudServers.normalizeWebRoot(domain))
 
 @Composable
-private fun Field(
+internal fun Field(
     label: Int,
     value: String,
     keyboard: KeyboardType = KeyboardType.Text,
@@ -273,7 +273,7 @@ private fun Field(
 }
 
 @Composable
-private fun CheckRow(label: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun CheckRow(label: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = checked, onCheckedChange = onChange)
         Text(stringResource(label))

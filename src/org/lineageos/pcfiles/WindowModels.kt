@@ -12,6 +12,7 @@ import org.lineageos.pcfiles.core.ListingKind
 import org.lineageos.pcfiles.core.Location
 import org.lineageos.pcfiles.core.Place
 import org.lineageos.pcfiles.core.Selection
+import org.lineageos.pcfiles.core.ServerShare
 import org.lineageos.pcfiles.core.ShareConnection
 
 /** A snackbar text: a string, or a plural when [quantity] is set. */
@@ -99,6 +100,12 @@ sealed interface FilesDialog {
 
     /** The password of the vault folder [path]; [inNewTab] opens it in a new tab once open. */
     data class UnlockVault(val path: String, val inNewTab: Boolean, val isWrongPassword: Boolean = false) : FilesDialog
+
+    /** Sharing folders on the network: the switch, the computer's name, the account and the shared folders. */
+    data object Sharing : FilesDialog
+
+    /** Share the folder [path] on the network, or change [existing], the way it is shared now. */
+    data class ShareFolder(val path: String, val existing: ServerShare?) : FilesDialog
 }
 
 /** Where a right click happened. */
