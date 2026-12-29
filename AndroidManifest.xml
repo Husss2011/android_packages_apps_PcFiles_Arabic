@@ -30,6 +30,10 @@
          for servers (mDNS, NetBIOS). Granted by default (etc/default-permissions-pcfiles.xml), revocable (#538). -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Sharing folders: Windows and mDNS find the PC by multicast, which Wi-Fi drops without a multicast lock;
+         the Wi-Fi network's security tells a public network (open) from a private one. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Opening an APK starts the package installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -167,7 +171,18 @@
                 android:value="Serves mounted network shares (SFTP, FTP, WebDAV) to the kernel through FUSE" />
         </service>
 
-        <!-- At login: the shares marked to connect by themselves. -->
+        <!-- Runs the file server while sharing is on: it follows the networks (private only) and announces the PC.
+             specialUse for the same reasons as ShareService: it starts from BOOT_COMPLETED and lives for hours. -->
+        <service
+            android:name=".server.SharingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shares folders chosen by the person on the local network (file server)" />
+        </service>
+
+        <!-- At login: the shares marked to connect by themselves, and sharing folders when it was left on. -->
         <receiver
             android:name=".shares.ShareBootReceiver"
             android:exported="false">

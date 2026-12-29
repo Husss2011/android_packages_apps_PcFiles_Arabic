@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Eject
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
@@ -141,7 +142,10 @@ fun Sidebar(vm: FilesViewModel, width: Int) {
             )
             section.forEach { place -> PlaceRow(vm, place, place.location == current, mounted, working) }
             if (index == DEVICES_SECTION) mtpDevices.forEach { MtpDeviceRow(vm, it) }
-            if (index == NETWORK_SECTION) AddShareRow(vm)
+            if (index == NETWORK_SECTION) {
+                AddShareRow(vm)
+                SharingRow(vm)
+            }
         }
     }
 }
@@ -266,6 +270,20 @@ private fun AddShareRow(vm: FilesViewModel) {
         IconTile(Icons.Filled.Add, Accent.NEUTRAL, size = 32.dp)
         Spacer(Modifier.width(12.dp))
         Text(stringResource(R.string.action_connect_to_server), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** "Share folders on the network": opens the Sharing page; the icon is colored while sharing is on. */
+@Composable
+private fun SharingRow(vm: FilesViewModel) {
+    val isEnabled by vm.services.server.isEnabled.collectAsState()
+    Row(
+        Modifier.fillMaxWidth().clip(PLACE_SHAPE).clickable { vm.dialog = FilesDialog.Sharing }.padding(start = 8.dp, end = 4.dp).height(48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(Icons.Filled.Lan, if (isEnabled) Accent.PRIMARY else Accent.NEUTRAL, size = 32.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(stringResource(R.string.sidebar_sharing), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

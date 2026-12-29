@@ -12,3 +12,7 @@ permissive pc_sharesd;
 # /data/system/packages.list (packages_list_file), reading /proc/self/mountinfo, open of /dev/fuse and
 # passing that descriptor to Files (fd use, unix_stream_socket). Files (a platform_app) then needs to connect to
 # the socket and set ctl.start$pc_sharesd, which platform_app.te in this folder allows.
+# The file server (Files > Sharing) adds: create and rw of /data/misc/pc_smb (a type of its own) and /mnt/pc_smb,
+# execute of /vendor/bin/ksmbd.tools (vendor_file from a coredomain: needs a Treble exception or the binary moved to
+# system_ext), ksmbd.mountd's generic netlink socket and its write of /sys/class/ksmbd-control/kill_server, and for
+# the kernel threads of ksmbd (domain kernel) read and write of media_rw_data_file under /data/media.
