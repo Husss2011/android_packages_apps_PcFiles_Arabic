@@ -82,7 +82,7 @@ import org.lineageos.pcfiles.core.NameRules
 import org.lineageos.pcfiles.core.Paths
 import org.lineageos.pcfiles.drawableToBitmap
 
-private val NAME_PROBLEMS: Map<NameProblem, Int> = mapOf(
+internal val NAME_PROBLEMS: Map<NameProblem, Int> = mapOf(
     NameProblem.HAS_SLASH to R.string.name_has_slash,
     NameProblem.DOT_NAME to R.string.name_dot,
     NameProblem.TOO_LONG to R.string.name_too_long,
@@ -104,6 +104,8 @@ private val DIALOGS: Map<Class<out FilesDialog>, @Composable (FilesViewModel, Fi
     FilesDialog.ShareEditor::class.java to { vm, d -> ShareEditorDialog(vm, d as FilesDialog.ShareEditor) },
     FilesDialog.ShareFinder::class.java to { vm, d -> ShareFinderDialog(vm, d as FilesDialog.ShareFinder) },
     FilesDialog.ConfirmForgetShare::class.java to { vm, d -> ConfirmForgetShareDialog(vm, d as FilesDialog.ConfirmForgetShare) },
+    FilesDialog.NewVault::class.java to { vm, d -> NewVaultDialog(vm, d as FilesDialog.NewVault) },
+    FilesDialog.UnlockVault::class.java to { vm, d -> UnlockVaultDialog(vm, d as FilesDialog.UnlockVault) },
 )
 
 @Composable

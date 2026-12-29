@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Eject
+import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SelectAll
@@ -215,6 +217,7 @@ private fun itemEntries(vm: FilesViewModel, entries: List<FileEntry>): MenuGroup
         MenuEntry(context.getString(R.string.action_copy_path), Icons.Filled.Link, "Ctrl+Shift+C") { vm.copyPaths(entries.map { it.path }) },
         singleFolder?.let { folder -> bookmarkEntry(vm, folder.path, isBookmarked) },
         singleFolder?.takeIf { vm.canKeepOffline(it.path) }?.let { folder -> offlineEntry(vm, folder.path) },
+        singleFolder?.takeIf { vm.isVaultUnlocked(it.path) }?.let { folder -> lockVaultEntry(vm, folder.path) },
     )
     val delete = listOf(
         MenuEntry(context.getString(R.string.action_trash), Icons.Filled.Delete, "Delete") { vm.trash(entries.map { it.path }) },
@@ -237,6 +240,13 @@ private fun bookmarkEntry(vm: FilesViewModel, path: String, isBookmarked: Boolea
     ) { vm.toggleBookmark(path) }
 }
 
+/** Lock an open vault: its folder in ~/mnt goes away until the password is typed again. */
+@Composable
+private fun lockVaultEntry(vm: FilesViewModel, vaultPath: String): MenuEntry {
+    val context = LocalContext.current
+    return MenuEntry(context.getString(R.string.action_lock_vault), Icons.Filled.Lock) { vm.lockVault(vaultPath) }
+}
+
 @Composable
 private fun trashItemEntries(vm: FilesViewModel, entries: List<FileEntry>): MenuGroups {
     val context = LocalContext.current
@@ -255,6 +265,7 @@ private fun backgroundEntries(vm: FilesViewModel): MenuGroups {
     val location = vm.currentTab?.location ?: return emptyList()
     val view = vm.services.settings.view.value
     val folder = location.folderPath
+    val vault = folder?.let(vm::vaultOfMount)
     val trash = listOf(
         MenuEntry(context.getString(R.string.action_empty_trash), Icons.Filled.DeleteSweep) { vm.requestEmptyTrash() }.takeIf { location == Location.Trash },
     )
@@ -262,6 +273,7 @@ private fun backgroundEntries(vm: FilesViewModel): MenuGroups {
         folder?.let {
             MenuEntry(context.getString(R.string.action_new_folder), Icons.Filled.CreateNewFolder, "Ctrl+Shift+N") { vm.run(FilesCommand.NEW_FOLDER) }
         },
+        folder?.takeIf { vault == null }?.let { MenuEntry(context.getString(R.string.action_new_vault), Icons.Filled.EnhancedEncryption) { vm.requestNewVault(it) } },
         folder?.let { MenuEntry(context.getString(R.string.action_paste), Icons.Filled.ContentPaste, "Ctrl+V", enabled = vm.canPaste()) { vm.paste(it) } },
     )
     val display = listOf(
@@ -272,6 +284,7 @@ private fun backgroundEntries(vm: FilesViewModel): MenuGroups {
         MenuEntry(context.getString(R.string.action_reload), Icons.Filled.Refresh, "F5") { vm.run(FilesCommand.RELOAD) },
     )
     val folderEntries = listOf(
+        vault?.let { lockVaultEntry(vm, it) },
         folder?.let { MenuEntry(context.getString(R.string.action_open_in_new_window), Icons.Filled.WebAsset, "Ctrl+N") { vm.newWindow(it) } },
         folder?.let { MenuEntry(context.getString(R.string.action_properties), Icons.Filled.Info, "Ctrl+I") { vm.showFolderProperties(it) } },
     )
@@ -298,6 +311,7 @@ private fun placeEntries(vm: FilesViewModel, place: Place): MenuGroups {
     val device = listOf(
         place.root?.takeIf { place.isEjectable }?.let { root -> MenuEntry(context.getString(R.string.action_eject), Icons.Filled.Eject) { vm.eject(root) } },
         MenuEntry(context.getString(R.string.action_empty_trash), Icons.Filled.DeleteSweep) { vm.requestEmptyTrash() }.takeIf { place.kind == PlaceKind.TRASH },
+        folder?.takeIf { vm.isVaultUnlocked(it) }?.let { lockVaultEntry(vm, it) },
     )
     val properties = listOf(
         folder?.takeIf { place.share == null }?.let { MenuEntry(context.getString(R.string.action_properties), Icons.Filled.Info) { vm.showFolderProperties(it) } },

@@ -250,8 +250,13 @@ object ShareDaemon {
         return line("MOUNT", fields)
     }
 
-    fun buildUnmount(connection: ShareConnection, force: Boolean = false): String =
-        line("UNMOUNT", mapOf("name" to connection.mountName, "force" to if (force) "1" else "0"))
+    fun buildUnmount(connection: ShareConnection, force: Boolean = false): String = buildUnmountName(connection.mountName, force)
+
+    /** A FUSE folder this app serves that is not a saved connection (an open vault): ~/mnt/<name>. */
+    fun buildFuseMount(name: String): String = line("MOUNT", linkedMapOf("proto" to "fuse", "name" to name, "ro" to "0"))
+
+    fun buildUnmountName(name: String, force: Boolean = false): String =
+        line("UNMOUNT", mapOf("name" to name, "force" to if (force) "1" else "0"))
 
     fun buildList(): String = "LIST\n"
 

@@ -41,6 +41,13 @@ class ShareManager(private val app: Application, private val onChanged: () -> Un
 
     private val hosts = ConcurrentHashMap<String, Thread>()
 
+    /**
+     * The ~/mnt names of the FUSE folders this app serves that are not saved connections (the open vaults,
+     * VaultManager): [refresh] leaves them mounted, and they count in [served] so the service keeps them alive.
+     */
+    @Volatile
+    var otherServed: () -> Set<String> = { emptySet() }
+
     private val mounters: Map<Boolean, (ShareConnection, String, String) -> ShareResult> = mapOf(
         true to ::mountByKernel,
         false to ::mountServed,
@@ -75,7 +82,7 @@ class ShareManager(private val app: Application, private val onChanged: () -> Un
         val names = answer?.let { ShareDaemon.parseList(it.lines) }.orEmpty()
         val connections = repository.connections.value
         mounted.value = connections.filter { it.mountName in names }.map { it.id }.toSet()
-        val servedNames = connections.filter { hosts.containsKey(it.id) }.map { it.mountName }.toSet()
+        val servedNames = connections.filter { hosts.containsKey(it.id) }.map { it.mountName }.toSet() + otherServed()
         names.filter { (name, kind) -> kind.startsWith("fuse") && name !in servedNames }.keys.forEach { name ->
             DaemonLink.ask("UNMOUNT name=${PercentCoding.encode(name)} force=1\n", startIfNeeded = false)
         }
@@ -115,15 +122,20 @@ class ShareManager(private val app: Application, private val onChanged: () -> Un
             store, FileInputStream(descriptor), FileOutputStream(descriptor), File(app.cacheDir, "spool/${connection.id}"),
         ) { onServerEnded(connection.id) }
         hosts[connection.id] = thread(isDaemon = true, name = "pcfiles-share-${connection.mountName}") { server.run() }
-        served.value = hosts.size
-        ShareService.start(app)
+        updateServed()
         return ShareResult.Mounted
     }
 
     private fun onServerEnded(id: String) {
         hosts.remove(id)
-        served.value = hosts.size
+        updateServed()
         refresh()
+    }
+
+    /** After a share or a vault starts or stops being served: the service runs while anything is. */
+    fun updateServed() {
+        served.value = hosts.size + otherServed().size
+        if (served.value > 0) ShareService.start(app)
     }
 
     private fun track(id: String, action: () -> ShareResult): ShareResult {

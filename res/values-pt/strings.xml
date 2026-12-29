@@ -327,8 +327,8 @@
     <string name="message_share_local_network">O Arquivos não tem permissão para acessar “%1$s” na rede local. Ative Dispositivos próximos para o Arquivos nas Configurações e tente de novo.</string>
     <string name="notification_channel_shares">Compartilhamentos de rede</string>
     <plurals name="shares_connected">
-        <item quantity="one">%1$d compartilhamento conectado</item>
-        <item quantity="other">%1$d compartilhamentos conectados</item>
+        <item quantity="one">%1$d pasta de rede ou cofre aberto</item>
+        <item quantity="other">%1$d pastas de rede ou cofres abertos</item>
     </plurals>
     <string name="share_protocol_nextcloud">Nextcloud ou ownCloud</string>
     <string name="share_protocol_nextclouds">Nextcloud ou ownCloud (seguro)</string>
@@ -400,4 +400,22 @@
     <string name="action_howto_ids">Como obter estes</string>
     <string name="share_account_none">Nenhuma conta conectada.</string>
     <string name="share_account">Conta: %1$s</string>
+    <!-- Cofres -->
+    <string name="action_new_vault">Novo cofre…</string>
+    <string name="action_lock_vault">Trancar cofre</string>
+    <string name="action_unlock">Destrancar</string>
+    <string name="new_vault_name">Cofre</string>
+    <string name="dialog_new_vault">Novo cofre</string>
+    <string name="dialog_new_vault_text">Os arquivos que você coloca num cofre ficam criptografados e só abrem com a senha dele. Sem a senha, eles não podem ser recuperados.</string>
+    <string name="vault_name">Nome da pasta</string>
+    <string name="vault_password">Senha</string>
+    <string name="vault_password_again">Repita a senha</string>
+    <string name="vault_password_short">Use pelo menos 8 caracteres.</string>
+    <string name="vault_password_mismatch">As senhas não são iguais.</string>
+    <string name="vault_password_wrong">Senha errada. Tente de novo.</string>
+    <string name="dialog_unlock_vault">Destrancar %1$s</string>
+    <string name="message_vault_locked">Cofre trancado.</string>
+    <string name="message_vault_name_taken">Uma pasta de rede já usa esse nome. Renomeie a pasta do cofre e tente de novo.</string>
+    <string name="message_vault_busy">Um app ainda está usando um arquivo do cofre. Feche o arquivo e tente de novo.</string>
+    <string name="message_vault_failed">Não foi possível abrir o cofre. Tente de novo.</string>
 </resources>

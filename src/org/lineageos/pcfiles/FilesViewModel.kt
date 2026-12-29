@@ -81,6 +81,7 @@ import org.lineageos.pcfiles.core.folderPath
 import org.lineageos.pcfiles.cloud.CloudLogin
 import org.lineageos.pcfiles.shares.OAuthProvider
 import org.lineageos.pcfiles.shares.ServerFinder
+import org.lineageos.pcfiles.vault.VaultResult
 
 /** After an eject: a removable volume can be unplugged, a partition Disks mounted is just unmounted. */
 private val EJECT_MESSAGES: Map<Pair<Boolean, Boolean>, Int> = mapOf(
@@ -100,6 +101,14 @@ private val SHARE_FAILURES: Map<ShareFailure, Int> = mapOf(
     ShareFailure.HOST_KEY_CHANGED to R.string.message_share_key_changed,
     ShareFailure.FAILED to R.string.message_share_failed,
     ShareFailure.LOCAL_NETWORK to R.string.message_share_local_network,
+)
+
+/** What the person reads after a vault action that did not open it (a wrong password asks again instead). */
+private val VAULT_MESSAGES: Map<VaultResult, Int> = mapOf(
+    VaultResult.Locked to R.string.message_vault_locked,
+    VaultResult.NameTaken to R.string.message_vault_name_taken,
+    VaultResult.Busy to R.string.message_vault_busy,
+    VaultResult.Failed to R.string.message_vault_failed,
 )
 
 /** One window: its tabs, what each tab shows, dialogs and menus. Shared state lives in [FilesServices]. */
@@ -259,7 +268,8 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun openTab(location: Location, select: Boolean = true) {
+    fun openTab(to: Location, select: Boolean = true) {
+        val location = throughVault(to, inNewTab = true) ?: return
         val previous = tabs.selectedId
         val opened = tabs.open(FolderTab.at(nextTabId++, location))
         tabs = if (select || previous < 0) opened else opened.select(previous)
@@ -377,8 +387,9 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
 
     // Navigation.
 
-    fun navigate(location: Location) {
+    fun navigate(to: Location) {
         val tab = currentTab ?: return
+        val location = throughVault(to, inNewTab = false) ?: return
         paneFor(tab.id).search = null
         isEditingLocation = false
         tabs = tabs.navigate(tab.id, location)
@@ -1039,12 +1050,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun disconnectShare(connection: ShareConnection) {
-        val root = StorageRoots.primary(roots)?.path
-        val folder = root?.let { ShareMounts.pathFor(it, connection) }
-        tabs.tabs.filter { tab -> folder != null && tab.location.folderPath?.let { Paths.isInside(it, folder) } == true }.forEach { tab ->
-            tabs = tabs.navigate(tab.id, Location.Folder(home))
-            load(tab.id)
-        }
+        StorageRoots.primary(roots)?.path?.let { moveTabsOutOf(ShareMounts.pathFor(it, connection), home) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { services.shares.disconnect(connection) }
             if (result != ShareResult.Mounted) reportShare(result, connection)
@@ -1070,6 +1076,78 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
     fun findNfsExports(host: String) {
         nfsExports = emptyList()
         viewModelScope.launch { nfsExports = withContext(Dispatchers.IO) { NfsExports.list(host.trim()) } }
+    }
+
+    /** Tabs showing [folder] or a folder in it go to [to]: the folder is about to go away. */
+    private fun moveTabsOutOf(folder: String, to: String) {
+        tabs.tabs.filter { tab -> tab.location.folderPath?.let { Paths.isInside(it, folder) } == true }.forEach { tab ->
+            tabs = tabs.navigate(tab.id, Location.Folder(to))
+            load(tab.id)
+        }
+    }
+
+    // Vaults (README, "Vaults").
+
+    /** True while a vault's key is being worked out from its password: the dialog waits. */
+    var isVaultWorking by mutableStateOf(false)
+
+    fun isVaultUnlocked(path: String): Boolean = services.vaults.isUnlocked(path)
+
+    /** The vault whose open folder holds [path], or null. */
+    fun vaultOfMount(path: String): String? = services.vaults.vaultOfFolder(path)
+
+    /**
+     * A vault folder opens through its password: locked, the unlock dialog shows and nothing opens yet; open, the
+     * folder with its files (~/mnt/<name>) opens instead of the encrypted one.
+     */
+    private fun throughVault(location: Location, inNewTab: Boolean): Location? {
+        val path = location.folderPath ?: return location
+        if (!services.vaults.isVault(path)) return location
+        services.vaults.folderOf(path)?.let { return Location.Folder(it) }
+        dialog = FilesDialog.UnlockVault(path, inNewTab)
+        return null
+    }
+
+    fun requestNewVault(dir: String) {
+        val word = getApplication<Application>().getString(R.string.new_vault_name)
+        dialog = FilesDialog.NewVault(dir, ConflictNames.keepBoth(word, true) { File(dir, it).exists() })
+    }
+
+    fun createVault(dir: String, name: String, password: String) {
+        val path = Paths.child(dir, name)
+        openVault(FilesDialog.NewVault(dir, name), inNewTab = false) { services.vaults.create(path, password.toCharArray()) }
+    }
+
+    fun unlockVault(path: String, password: String, inNewTab: Boolean) {
+        openVault(FilesDialog.UnlockVault(path, inNewTab, isWrongPassword = true), inNewTab) {
+            services.vaults.unlock(path, password.toCharArray())
+        }
+    }
+
+    /** The person locks a vault: tabs in it go to the folder that holds the vault, then its folder goes. */
+    fun lockVault(path: String) {
+        val folder = services.vaults.folderOf(path) ?: return
+        moveTabsOutOf(folder, Paths.parent(path) ?: home)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { services.vaults.lock(path) }
+            VAULT_MESSAGES[result]?.let { message(it) }
+        }
+    }
+
+    // The dialog stays (waiting) while the key is worked out; a wrong password shows [retry], with its error.
+    private fun openVault(retry: FilesDialog, inNewTab: Boolean, open: () -> VaultResult) {
+        isVaultWorking = true
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { open() }
+            isVaultWorking = false
+            dialog = retry.takeIf { result == VaultResult.WrongPassword }
+            val opened = result as? VaultResult.Opened
+            if (opened == null) {
+                VAULT_MESSAGES[result]?.let { message(it) }
+                return@launch
+            }
+            if (inNewTab) openTab(Location.Folder(opened.folder)) else navigate(Location.Folder(opened.folder))
+        }
     }
 
     // Results of operations.

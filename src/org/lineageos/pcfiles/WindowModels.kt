@@ -93,6 +93,12 @@ sealed interface FilesDialog {
     data class ShareFinder(val draft: ShareConnection, val existing: ShareConnection?) : FilesDialog
 
     data class ConfirmForgetShare(val connection: ShareConnection) : FilesDialog
+
+    /** A new vault folder in [dir]: its name and password. */
+    data class NewVault(val dir: String, val suggested: String) : FilesDialog
+
+    /** The password of the vault folder [path]; [inNewTab] opens it in a new tab once open. */
+    data class UnlockVault(val path: String, val inNewTab: Boolean, val isWrongPassword: Boolean = false) : FilesDialog
 }
 
 /** Where a right click happened. */

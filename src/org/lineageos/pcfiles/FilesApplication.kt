@@ -14,6 +14,7 @@ import org.lineageos.pcfiles.core.TrashCans
 import org.lineageos.pcfiles.core.UndoHistory
 import org.lineageos.pcfiles.cloud.OfflineManager
 import org.lineageos.pcfiles.shares.ShareManager
+import org.lineageos.pcfiles.vault.VaultManager
 
 class FilesApplication : Application() {
     /**
@@ -57,6 +58,9 @@ class FilesServices(val app: Application) {
 
     /** Folders of the connections kept on this device (README, "Cloud storage"). */
     val offline = OfflineManager(app, shares, { StorageRoots.primary(roots.value)?.path }) { changes.tryEmit(setOf(it)) }
+
+    /** Encrypted vault folders; an open one is served at ~/mnt/<name> (README, "Vaults"). */
+    val vaults = VaultManager(app, shares, { StorageRoots.primary(roots.value)?.path }, ::onSharesChanged)
 
     init {
         storage.watch { roots.value = storage.readRoots() }
