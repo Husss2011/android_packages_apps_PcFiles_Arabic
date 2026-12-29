@@ -139,6 +139,8 @@ private class PressTracker(private val area: GestureArea) {
 
     private fun onPress(event: PointerEvent) {
         val change = event.changes.firstOrNull() ?: return
+        // A press the scrollbar took (it sees the press first) is not for the items.
+        if (change.isConsumed) return gesture.cancel()
         gesture = if (isDesktopPointer(event, change)) desktop else touch
         if (event.buttons.isSecondaryPressed) {
             change.consume()

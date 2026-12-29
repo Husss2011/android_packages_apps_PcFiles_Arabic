@@ -3,6 +3,7 @@ package org.lineageos.pcfiles.ui
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -93,6 +94,7 @@ import org.lineageos.pcfiles.core.FilesCommand
 import org.lineageos.pcfiles.core.Location
 import org.lineageos.pcfiles.core.ViewMode
 import org.lineageos.pcfiles.core.folderPath
+import org.lineageos.pcui.scroll.mouseDragScroll
 
 private val FIELD_SHAPE = RoundedCornerShape(20.dp)
 
@@ -159,7 +161,8 @@ private fun PathBar(vm: FilesViewModel, pane: PaneState) {
     Row(
         Modifier.fillMaxWidth().fillMaxHeight().clip(FIELD_SHAPE).background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable { if (location is Location.Folder) vm.startLocationEdit() }
-            .horizontalScroll(scroll).padding(horizontal = 4.dp),
+            // A mouse drag scrolls the crumbs; no scrollbar in a bar this thin.
+            .mouseDragScroll(scroll, Orientation.Horizontal).horizontalScroll(scroll).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (crumbs == null) {

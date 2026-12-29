@@ -1,7 +1,6 @@
 package org.lineageos.pcfiles.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,10 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material3.Checkbox
@@ -51,6 +50,9 @@ import org.lineageos.pcfiles.core.FoundServer
 import org.lineageos.pcfiles.core.ShareConnection
 import org.lineageos.pcfiles.core.ShareProblem
 import org.lineageos.pcfiles.core.ShareProtocol
+import org.lineageos.pcui.scroll.desktopHorizontalScroll
+import org.lineageos.pcui.scroll.desktopScroll
+import org.lineageos.pcui.scroll.desktopVerticalScroll
 
 private val PROTOCOL_NAMES: Map<ShareProtocol, Int> = mapOf(
     ShareProtocol.SMB to R.string.share_protocol_smb,
@@ -128,8 +130,8 @@ fun ShareEditorDialog(vm: FilesViewModel, dialog: FilesDialog.ShareEditor) {
         onDismissRequest = { vm.dialog = null },
         title = { Text(stringResource(if (existing == null) R.string.dialog_share_new else R.string.dialog_share_edit)) },
         text = {
-            Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.heightIn(max = 520.dp).desktopVerticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.desktopHorizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ShareProtocol.entries.forEach { protocol ->
                         FilterChip(selected = form.protocol == protocol, onClick = {
                                 form.protocol = protocol
@@ -299,7 +301,8 @@ fun ShareFinderDialog(vm: FilesViewModel, dialog: FilesDialog.ShareFinder) {
         title = { Text(stringResource(R.string.dialog_share_find)) },
         text = {
             if (vm.foundServers.isEmpty()) return@DialogFrame Text(stringResource(R.string.dialog_share_find_empty))
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            val serverList = rememberLazyListState()
+            LazyColumn(Modifier.heightIn(max = 420.dp).desktopScroll(serverList), state = serverList) {
                 items(vm.foundServers, key = { it.address }) { server -> ServerRow(server) { vm.dialog = FilesDialog.ShareEditor(dialog.existing, pick(dialog.draft, server)) } }
             }
         },

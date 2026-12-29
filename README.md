@@ -63,7 +63,10 @@ Tabs: Ctrl+T opens one, the plus button too.
   with previews of images, videos, album art, the first page of PDFs and icons of APKs. Ctrl+1 / Ctrl+2 or the
   header button switch views; Ctrl++ / Ctrl+- / Ctrl+0 or Ctrl+wheel zoom (4 list sizes, 5 grid sizes). Folders
   come first; names sort naturally ("file2" before "file10", accents and case ignored). Sorting is also in the
-  view menu (for the grid). Folders show their item count as size. Scrollbars on the right.
+  view menu (for the grid). Folders show their item count as size. Scrollbars on the right (`PcUiCompose` from
+  vendor/pc/ui): they show while the view scrolls or the pointer moves over it, the thumb drags and a click in the
+  track moves a page. A mouse drag in the side bar, the path bar and the dialogs scrolls them; in the list and the
+  grid it keeps drawing the selection rectangle.
 - **Search**: typing a letter in a folder starts a search with it (Ctrl+F toggles the search bar). It searches the
   folder, or every folder below with "Subfolders"; matching ignores case and accents and every word must match.
   Results stream in and show their folder. In Recent and Trash it filters the list.

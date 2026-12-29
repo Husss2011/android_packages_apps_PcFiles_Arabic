@@ -15,12 +15,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.ContentCopy
@@ -81,6 +81,8 @@ import org.lineageos.pcfiles.core.NameProblem
 import org.lineageos.pcfiles.core.NameRules
 import org.lineageos.pcfiles.core.Paths
 import org.lineageos.pcfiles.drawableToBitmap
+import org.lineageos.pcui.scroll.desktopScroll
+import org.lineageos.pcui.scroll.desktopVerticalScroll
 
 private val NAME_PROBLEMS: Map<NameProblem, Int> = mapOf(
     NameProblem.HAS_SLASH to R.string.name_has_slash,
@@ -296,7 +298,7 @@ private fun PropertiesDialog(vm: FilesViewModel, dialog: FilesDialog.Properties)
         },
         text = {
             SelectionContainer {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.desktopVerticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     rows.forEach { (label, value) -> PropertyRow(stringResource(label), value) }
                 }
             }
@@ -340,7 +342,8 @@ private fun OpenWithDialog(vm: FilesViewModel, dialog: FilesDialog.OpenWith) {
                 Text(stringResource(R.string.dialog_open_with_none))
                 return@DialogFrame
             }
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            val appList = rememberLazyListState()
+            LazyColumn(Modifier.heightIn(max = 420.dp).desktopScroll(appList), state = appList) {
                 items(dialog.apps, key = { it.key }) { app -> AppRow(app) { vm.openWith(dialog.entry, app) } }
             }
         },
@@ -468,7 +471,8 @@ private fun ShortcutsDialog(vm: FilesViewModel) {
         onDismissRequest = { vm.dialog = null },
         title = { Text(stringResource(R.string.action_shortcuts)) },
         text = {
-            LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val shortcutList = rememberLazyListState()
+            LazyColumn(Modifier.heightIn(max = 480.dp).desktopScroll(shortcutList), state = shortcutList, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(SHORTCUT_ROWS) { (keys, label) ->
                     Row(Modifier.fillMaxWidth()) {
                         Text(stringResource(label), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material3.Text
@@ -19,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import org.lineageos.pcfiles.FilesViewModel
 import org.lineageos.pcfiles.R
 import org.lineageos.pcfiles.core.ShareProtocol
+import org.lineageos.pcui.scroll.desktopVerticalScroll
 
 /** The steps of one connection kind: a console page to open and an address to copy, when the steps need them. */
 private class Guide(val steps: List<Int>, val consoleUrl: String? = null, val address: String? = null)
@@ -71,7 +71,7 @@ fun HowToDialog(vm: FilesViewModel, protocol: ShareProtocol, onDismiss: () -> Un
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.howto_title)) },
         text = {
-            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.heightIn(max = 480.dp).desktopVerticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 guide.steps.forEachIndexed { index, step -> Text("${index + 1}. " + stringResource(step)) }
                 guide.consoleUrl?.let { url -> TextButton(onClick = { vm.openUrl(url) }) { Text(stringResource(R.string.action_open_console)) } }
                 guide.address?.let { address ->
