@@ -3,8 +3,10 @@ package org.lineageos.pcfiles.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.Lock
@@ -55,7 +57,9 @@ internal fun NewVaultDialog(vm: FilesViewModel, dialog: FilesDialog.NewVault) {
         onDismissRequest = { vm.dialog = null },
         title = { Text(stringResource(R.string.dialog_new_vault)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // AlertDialog squeezes its text slot when the content is taller than the window: without the scroll the
+            // last field lost height and its dots were cut off. Scrolling keeps every field at full height.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.dialog_new_vault_text))
                 OutlinedTextField(
                     value = name,
