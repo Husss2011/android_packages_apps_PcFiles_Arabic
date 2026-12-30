@@ -17,6 +17,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import org.lineageos.pcfiles.core.android.annotation.Keep
 
 /*
  * Encrypted vault folders (README, "Vaults"). A vault is a normal folder holding:
@@ -45,8 +46,10 @@ fun interface VaultKdf {
 
 /**
  * scrypt's parameters in the shape Conscrypt's SecretKeyFactory "SCRYPT" reads by reflection (its own ScryptKeySpec is
- * internal to the platform): public getters with these names.
+ * internal to the platform): public getters with these names. Nothing calls them directly, so without [Keep] R8
+ * drops them from the release build and every new vault fails with "Not a valid scrypt KeySpec".
  */
+@Keep
 class VaultScryptSpec(
     private val password: CharArray,
     private val salt: ByteArray,
