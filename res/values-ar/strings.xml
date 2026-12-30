@@ -4,7 +4,7 @@
 
     <!-- Sidebar and path bar -->
     <string name="place_recent">الأخيرة</string>
-    <string name="place_home">المنزل</string>
+    <string name="place_home">الرئيسية</string>
     <string name="place_desktop">سطح المكتب</string>
     <string name="place_documents">المستندات</string>
     <string name="place_downloads">التنزيلات</string>
